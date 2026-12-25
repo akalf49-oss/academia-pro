@@ -669,7 +669,7 @@
             </button>
           </div>
           <form id="addPaymentForm" class="surface p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-            <input id="payStudent" type="text" required placeholder="اسم الطالب" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
+            <input id="payStudent" type="text" required placeholder="إيميل الطالب" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
             <input id="payAmount" type="number" required min="1" placeholder="المبلغ ($)" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
             <select id="payStatus" class="px-3 py-2 rounded-xl muted-box text-sm outline-none">
               <option value="PAID">مدفوع</option>
@@ -794,7 +794,7 @@
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 text-xs font-semibold">
                   <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="courses" class="accent-teal-600" /> إدارة المواد الدراسية</label>
                   <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="lectures" class="accent-teal-600" /> رفع المحاضرات</label>
-                  <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="qa" checked class="accent-teal-600" /> إضافة الأسئلة والملخصات</label>
+                  <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="qa" class="accent-teal-600" /> الإشراف على مشاركات الآخرين</label>
                   <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="attendance" class="accent-teal-600" /> إدارة الحضور وQR</label>
                   <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="payments" class="accent-teal-600" /> إدارة الدفعات المالية</label>
                   <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="newPerm" value="users" class="accent-teal-600" /> إدارة المستخدمين</label>
@@ -1345,9 +1345,9 @@
 
     document.getElementById('addQaForm').addEventListener('submit', (e) => {
       e.preventDefault();
-      if (!hasPerm('qa')) return showToast('ليس لديك صلاحية نشر الأسئلة والملخصات', 'error');
+      
       state.qa.unshift({
-        id: 'q_' + Date.now(),
+        id: 'q_' + Date.now(), owner: currentUser.id,
         kind: document.getElementById('qaKind').value,
         course: document.getElementById('qaCourse').value,
         content: document.getElementById('qaContent').value.trim(),
@@ -1379,6 +1379,11 @@
       openModal('previewModal');
     }
 
+    function deleteQa(id) {
+      state.qa = state.qa.filter(x => x.id !== id);
+      saveState(); renderQA(); renderDashboard();
+    }
+
     function renderQA() {
       document.getElementById('qaList').innerHTML = state.qa.map(item => `
         <div class="surface p-5 space-y-3">
@@ -1399,6 +1404,7 @@
           ` : ''}
           <div class="flex items-center justify-between pt-2 border-t border-[var(--border-color)] text-xs">
             <a target="_blank" href="https://wa.me/?text=${encodeURIComponent(item.kind + ' (' + item.course + '): ' + item.content)}" class="text-emerald-600 font-bold"><i class="fa-brands fa-whatsapp"></i> مشاركة واتساب</a>
+            ${item.owner === currentUser?.id || hasPerm('qa') ? `<button onclick="deleteQa('${item.id}')" class="text-rose-500 font-bold">حذف</button>` : ''}
           </div>
         </div>
       `).join('');
