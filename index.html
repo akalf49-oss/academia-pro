@@ -670,7 +670,8 @@
           </div>
           <form id="addPaymentForm" class="surface p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
             <input id="payStudent" type="text" required placeholder="إيميل الطالب" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
-            <input id="payAmount" type="number" required min="1" placeholder="المبلغ ($)" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
+            <input id="payAmount" type="number" required min="1" placeholder="المبلغ" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
+            <select id="payCurrency" class="px-3 py-2 rounded-xl muted-box text-sm outline-none"><option value="IQD">دينار عراقي</option><option value="USD">دولار</option></select>
             <select id="payStatus" class="px-3 py-2 rounded-xl muted-box text-sm outline-none">
               <option value="PAID">مدفوع</option>
               <option value="PENDING">قيد الانتظار</option>
@@ -1036,7 +1037,7 @@
       lectures: ['id','title','courseCode','type','url','date'],
       qa: ['id','kind','course','content','author','fileName','fileType','fileData'],
       attendance: ['id','name','code','method','time','status'],
-      payments: ['id','student','note','amount','status'],
+      payments: ['id','student','note','amount','currency','status'],
       chat: ['id','sender','role','text','time']
     };
     let snap = {}, designSnap = '', queue = Promise.resolve();
@@ -1427,8 +1428,8 @@
       document.getElementById('kpiCourses').textContent = state.courses.length;
       document.getElementById('kpiLectures').textContent = state.lectures.length;
       document.getElementById('kpiQa').textContent = state.qa.length;
-      const paidSum = state.payments.filter(p => p.status === 'PAID').reduce((s, p) => s + Number(p.amount), 0);
-      document.getElementById('kpiPayments').textContent = `$${paidSum}`;
+      const paid = c => state.payments.filter(p => p.status === 'PAID' && (p.currency || 'IQD') === c).reduce((s, p) => s + Number(p.amount), 0);
+      document.getElementById('kpiPayments').textContent = [paid('IQD') && money(paid('IQD'), 'IQD'), paid('USD') && money(paid('USD'), 'USD')].filter(Boolean).join(' + ') || '0';
 
       document.getElementById('dashCoursesPreview').innerHTML = state.courses.slice(0, 3).map(c => courseCardHtml(c, true)).join('');
       document.getElementById('dashRecentLectures').innerHTML = state.lectures.slice(0, 4).map(l => `
@@ -1522,9 +1523,11 @@
       `).join('');
     }
 
+    function money(n, c) { return c === 'USD' ? '$' + Number(n).toLocaleString('en-US') : Number(n).toLocaleString('en-US') + ' د.ع'; }
+
     function renderPayments() {
       document.getElementById('paymentsTableBody').innerHTML = state.payments.map(p => `
-        <tr><td class="py-2 font-bold">${p.student}</td><td class="py-2 text-xs">${p.note}</td><td class="py-2 font-mono font-bold">$${p.amount}</td><td class="py-2 text-xs font-bold">${p.status}</td><td class="py-2"><a target="_blank" href="https://wa.me/?text=${encodeURIComponent('دفعة مالية: ' + p.student + ' - $' + p.amount)}" class="text-emerald-600 text-xs font-bold">واتساب</a></td></tr>
+        <tr><td class="py-2 font-bold">${p.student}</td><td class="py-2 text-xs">${p.note}</td><td class="py-2 font-mono font-bold">${money(p.amount, p.currency)}</td><td class="py-2 text-xs font-bold">${p.status}</td><td class="py-2"><a target="_blank" href="https://wa.me/?text=${encodeURIComponent('دفعة مالية: ' + p.student + ' - ' + money(p.amount, p.currency))}" class="text-emerald-600 text-xs font-bold">واتساب</a></td></tr>
       `).join('');
     }
     document.getElementById('addPaymentForm').addEventListener('submit', (e) => {
@@ -1532,13 +1535,13 @@
       if (!hasPerm('payments')) return showToast('تحتاج صلاحية إدارة الدفعات المالية', 'error');
       state.payments.unshift({
         id: 'p_' + Date.now(), student: document.getElementById('payStudent').value.trim(),
-        amount: Number(document.getElementById('payAmount').value), status: document.getElementById('payStatus').value,
+        amount: Number(document.getElementById('payAmount').value), currency: document.getElementById('payCurrency').value, status: document.getElementById('payStatus').value,
         note: document.getElementById('payNote').value.trim() || 'قسط'
       });
       saveState(); e.target.reset(); renderPayments(); renderDashboard(); showToast('تمت إضافة الدفعة');
     });
     function exportPaymentsCsv() {
-      const csv = [['Student', 'Note', 'Amount', 'Status'], ...state.payments.map(p => [p.student, p.note, p.amount, p.status])].map(r => r.join(',')).join('\n');
+      const csv = [['Student', 'Note', 'Amount', 'Currency', 'Status'], ...state.payments.map(p => [p.student, p.note, p.amount, p.currency, p.status])].map(r => r.join(',')).join('\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'payments.csv'; a.click();
     }
 
