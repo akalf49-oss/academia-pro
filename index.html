@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>أكاديميا برو | Academia Pro</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -129,6 +129,20 @@
     }
   </style>
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#2f6f6a">
+<style>
+  html, body { max-width: 100%; overflow-x: hidden; }
+  img, video, iframe { max-width: 100%; }
+  header { padding-top: env(safe-area-inset-top); }
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  @media (max-width: 640px) {
+    input, select, textarea { font-size: 16px !important; min-width: 0; max-width: 100%; }
+    #lectureSearchInput { width: 100% !important; }
+    header > div { height: auto !important; min-height: 4rem; flex-wrap: wrap; justify-content: center !important; padding: 6px 8px !important; row-gap: 6px; }
+    header button { padding: 8px !important; }
+    #appLangSelect { padding: 6px 4px !important; max-width: 90px; }
+    table { display: block; overflow-x: auto; }
+  }
+</style>
 </head>
 <body>
   <!-- Toast Notifications -->
@@ -1068,16 +1082,19 @@
     const clean = o => { for (const k in o) { if (k === 'id') o[k] = String(o[k]).replace(/[^\w-]/g, ''); else if (['image','url','fileData'].includes(k) && o[k] && !/^(https:|data:|storage:)/i.test(o[k])) o[k] = ''; else o[k] = Array.isArray(o[k]) ? o[k].map(esc) : esc(o[k]); } return o; };
     async function pull() {
       await queue;
-      for (const t in COLS) {
-        state[t] = check(await sb.from(t).select('*').order('created_at', { ascending: t === 'chat' })).map(clean);
-        snap[t] = snapshot(t);
-      }
-      state.users = check(await sb.from('profiles').select('*').order('created_at')).map(clean);
-      const d = check(await sb.from('settings').select('design').eq('id', 1).maybeSingle());
+      const tables = Object.keys(COLS);
+      const results = await Promise.all([
+        ...tables.map(t => sb.from(t).select('*').order('created_at', { ascending: t === 'chat' })),
+        sb.from('profiles').select('*').order('created_at'),
+        sb.from('settings').select('design').eq('id', 1).maybeSingle()]);
+      const data = results.map(check);
+      tables.forEach((t, i) => { state[t] = data[i].map(clean); snap[t] = snapshot(t); });
+      state.users = data[tables.length].map(clean);
+      const d = data[tables.length + 1];
       if (d) { state.design = { ...state.design, ...d.design }; applyDesignTokens(); }
       designSnap = JSON.stringify(state.design);
     }
-    setInterval(() => { if (currentUser) pull().then(() => { renderAll(); renderAnnouncements(); }).catch(() => {}); }, 30000);
+    setInterval(() => { if (currentUser && !document.hidden) pull().then(() => { renderAll(); renderAnnouncements(); }).catch(() => {}); }, 60000);
 
     function logAudit(text) {
       state.audit.unshift({ text, time: new Date().toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' }) });
@@ -1226,7 +1243,12 @@
       e.preventDefault();
       const { data, error } = await sb.auth.signInWithPassword({ email: document.getElementById('loginEmail').value.trim(), password: document.getElementById('loginPassword').value });
       if (error) return showToast('بيانات الدخول غير صحيحة', 'error');
-      const { data: user } = await sb.from('profiles').select('*').eq('id', data.user.id).single();
+      showToast('جاري الدخول...');
+      await enter(data.user);
+    });
+
+    async function enter(authUser) {
+      const { data: user } = await sb.from('profiles').select('*').eq('id', authUser.id).single();
       if (!user?.active) { await sb.auth.signOut(); return showToast('هذا الحساب غير مفعّل، راجع المدير', 'error'); }
       currentUser = clean(user);
       try { await pull(); } catch (err) { return showToast('تعذر تحميل البيانات: ' + err.message, 'error'); }
@@ -1241,7 +1263,10 @@
       renderAll();
       generateQrCode();
       renderAnnouncements();
-      showToast('تم تسجيل الدخول');
+    }
+    window.addEventListener('load', async () => {
+      const { data } = await sb.auth.getSession();
+      if (data.session && !currentUser) await enter(data.session.user);
     });
 
     async function logoutUser() {
