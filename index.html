@@ -565,6 +565,7 @@
                 <option value="IMAGE">صورة علمية</option>
                 <option value="VIDEO">فيديو محاضرة</option>
               </select>
+              <input id="lecFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <input id="lecUrl" type="url" placeholder="رابط الملف أو الفيديو (اختياري)" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <button type="submit" class="btn-primary px-4 py-2 rounded-xl text-sm font-extrabold">
                 <i class="fa-solid fa-upload me-1"></i> رفع المحاضرة
@@ -1061,7 +1062,7 @@
     }
     // منع حقن أكواد HTML من بيانات المستخدمين
     const esc = v => typeof v === 'string' ? v.replace(/[<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';') : v;
-    const clean = o => { for (const k in o) { if (k === 'id') o[k] = String(o[k]).replace(/[^\w-]/g, ''); else if (['image','url','fileData'].includes(k) && o[k] && !/^(https:|data:)/i.test(o[k])) o[k] = ''; else o[k] = Array.isArray(o[k]) ? o[k].map(esc) : esc(o[k]); } return o; };
+    const clean = o => { for (const k in o) { if (k === 'id') o[k] = String(o[k]).replace(/[^\w-]/g, ''); else if (['image','url','fileData'].includes(k) && o[k] && !/^(https:|data:|storage:)/i.test(o[k])) o[k] = ''; else o[k] = Array.isArray(o[k]) ? o[k].map(esc) : esc(o[k]); } return o; };
     async function pull() {
       await queue;
       for (const t in COLS) {
@@ -1448,6 +1449,27 @@
       `).join('');
     }
 
+    async function openLecture(id) {
+      const url = state.lectures.find(l => l.id === id)?.url;
+      if (!url) return;
+      const tab = window.open('', '_blank');
+      let link = url;
+      if (url.startsWith('storage:')) {
+        const { data, error } = await sb.storage.from('lectures').createSignedUrl(url.slice(8), 3600);
+        if (error) { tab?.close(); return showToast('تعذر فتح الملف', 'error'); }
+        link = data.signedUrl;
+      }
+      if (tab) tab.location.href = link; else location.href = link;
+    }
+
+    async function deleteLecture(id) {
+      const lecture = state.lectures.find(l => l.id === id);
+      if (!lecture || !confirm('حذف المحاضرة؟')) return;
+      state.lectures = state.lectures.filter(l => l.id !== id);
+      saveState(); renderLectures(); renderArchive(); renderDashboard();
+      if (lecture.url?.startsWith('storage:')) await sb.storage.from('lectures').remove([lecture.url.slice(8)]);
+    }
+
     function renderLectures() {
       const q = (document.getElementById('lectureSearchInput').value || '').toLowerCase();
       document.getElementById('lecturesGrid').innerHTML = state.lectures
@@ -1457,22 +1479,38 @@
             <div class="flex justify-between"><span class="px-2.5 py-1 rounded-lg accent-badge text-xs font-bold">${l.type}</span><span class="text-xs text-[var(--text-muted)]">${l.courseCode}</span></div>
             <h4 class="font-extrabold text-sm">${l.title}</h4>
             <div class="text-xs text-[var(--text-muted)]">${l.date}</div>
+            <div class="flex justify-between text-sm font-bold">
+              ${l.url ? `<button onclick="openLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl"><i class="fa-solid fa-book-open me-1"></i> قراءة</button>` : '<span class="text-xs">لا يوجد ملف</span>'}
+              ${hasPerm('lectures') ? `<button onclick="deleteLecture('${l.id}')" class="text-rose-500">حذف</button>` : ''}
+            </div>
           </div>
         `).join('');
     }
 
-    document.getElementById('addLectureForm').addEventListener('submit', (e) => {
+    document.getElementById('addLectureForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!hasPerm('lectures')) return showToast('تحتاج صلاحية رفع المحاضرات', 'error');
+      const form = e.target, file = document.getElementById('lecFile').files[0];
+      let stored = '';
+      if (file) {
+        if (file.size > 20 * 1024 * 1024) return showToast('حجم الملف أكبر من 20 MB', 'error');
+        const path = crypto.randomUUID() + '.' + ({ 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[file.type] || 'pdf');
+        const button = form.querySelector('button[type=submit]');
+        button.disabled = true; showToast('جاري رفع الملف...');
+        const { error } = await sb.storage.from('lectures').upload(path, file);
+        button.disabled = false;
+        if (error) return showToast('تعذر رفع الملف: ' + error.message, 'error');
+        stored = 'storage:' + path;
+      }
       state.lectures.unshift({
         id: 'l_' + Date.now(),
         title: document.getElementById('lecTitle').value.trim(),
         courseCode: document.getElementById('lecCourse').value,
         type: document.getElementById('lecType').value,
-        url: document.getElementById('lecUrl').value.trim(),
+        url: stored || document.getElementById('lecUrl').value.trim(),
         date: new Date().toISOString().slice(0, 10)
       });
-      saveState(); e.target.reset(); renderLectures(); renderArchive(); renderDashboard();
+      saveState(); form.reset(); renderLectures(); renderArchive(); renderDashboard();
       showToast('تم رفع المحاضرة');
     });
 
