@@ -1251,7 +1251,6 @@
       const { data: user } = await sb.from('profiles').select('*').eq('id', authUser.id).single();
       if (!user?.active) { await sb.auth.signOut(); return showToast('هذا الحساب غير مفعّل، راجع المدير', 'error'); }
       currentUser = clean(user);
-      try { await pull(); } catch (err) { return showToast('تعذر تحميل البيانات: ' + err.message, 'error'); }
       sessionSeconds = 0;
       document.getElementById('loginPassword').value = '';
       document.getElementById('loginScreen').classList.add('hidden');
@@ -1262,6 +1261,8 @@
       logAudit(`تسجيل دخول: ${currentUser.email}`);
       renderAll();
       generateQrCode();
+      try { await pull(); } catch (err) { return showToast('تعذر تحميل البيانات، حدّث الصفحة', 'error'); }
+      renderAll();
       renderAnnouncements();
     }
     window.addEventListener('load', async () => {
