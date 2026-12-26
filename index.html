@@ -557,6 +557,7 @@
               </div>
               <input id="lectureSearchInput" oninput="renderLectures()" type="text" placeholder="بحث في المحاضرات..." class="px-3.5 py-2 rounded-xl muted-box text-sm w-64 outline-none" />
             </div>
+            <div id="courseFilter"></div>
             <form id="addLectureForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-[var(--border-color)]">
               <input id="lecTitle" type="text" required placeholder="عنوان المحاضرة" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <select id="lecCourse" class="px-3 py-2 rounded-xl muted-box text-sm outline-none"></select>
@@ -1254,7 +1255,20 @@
 
     // ==================== NAVIGATION ====================
     function toggleSidebar() { document.getElementById('rightSidebar').classList.toggle('translate-x-full'); }
+    let selectedCourse = '';
+    function openCourse(id) {
+      const course = state.courses.find(c => c.id === id);
+      if (!course) return;
+      switchTab('lectures');
+      selectedCourse = course.code;
+      document.getElementById('lecCourse').value = course.code;
+      renderLectures();
+      window.scrollTo(0, 0);
+      document.getElementById('courseFilter').scrollIntoView({ block: 'center' });
+    }
+
     function switchTab(tab) {
+      if (tab === 'lectures') { selectedCourse = ''; document.getElementById('lectureSearchInput').value = ''; renderLectures(); }
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       document.getElementById(`tab-${tab}`).classList.remove('hidden');
       document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
@@ -1305,12 +1319,12 @@
 
     function courseCardHtml(c, compact = false) {
       return `
-        <div class="course-card surface overflow-hidden flex flex-col">
+        <div class="course-card surface overflow-hidden flex flex-col cursor-pointer" onclick="openCourse('${c.id}')">
           <div class="relative overflow-hidden">
             <img src="${c.image}" onerror="this.src='https://placehold.co/800x400/0f172a/e2e8f0?text=${encodeURIComponent(c.code)}'" class="course-card-img" alt="${c.name}" />
             <div class="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent"></div>
             <span class="absolute top-3 start-3 px-2.5 py-1 rounded-lg bg-slate-950/70 text-amber-300 text-xs font-extrabold backdrop-blur">${c.code}</span>
-            ${!compact && hasPerm('courses') ? `<button onclick="deleteCourse('${c.id}')" class="absolute top-3 end-3 w-8 h-8 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white text-xs"><i class="fa-solid fa-trash"></i></button>` : ''}
+            ${!compact && hasPerm('courses') ? `<button onclick="event.stopPropagation(); deleteCourse('${c.id}')" class="absolute top-3 end-3 w-8 h-8 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white text-xs"><i class="fa-solid fa-trash"></i></button>` : ''}
           </div>
           <div class="p-4 flex-1 flex flex-col justify-between gap-2">
             <div>
@@ -1319,7 +1333,7 @@
             </div>
             <div class="flex items-center justify-between pt-2 border-t border-[var(--border-color)] text-xs">
               <span class="font-bold text-primary-theme"><i class="fa-solid fa-user-tie me-1"></i>${c.professor}</span>
-              <button onclick="switchTab('lectures')" class="font-bold hover:underline">المحاضرات</button>
+              <button class="font-bold hover:underline">المحاضرات</button>
             </div>
           </div>
         </div>
@@ -1328,8 +1342,10 @@
 
     function renderCourses() {
       document.getElementById('coursesGrid').innerHTML = state.courses.map(c => courseCardHtml(c, false)).join('');
+      const chosen = document.getElementById('lecCourse').value;
       const options = state.courses.map(c => `<option value="${c.code}">${c.code} — ${c.name}</option>`).join('');
       document.getElementById('lecCourse').innerHTML = options;
+      if (chosen) document.getElementById('lecCourse').value = chosen;
       document.getElementById('qaCourse').innerHTML = options;
     }
 
@@ -1472,7 +1488,10 @@
 
     function renderLectures() {
       const q = (document.getElementById('lectureSearchInput').value || '').toLowerCase();
-      document.getElementById('lecturesGrid').innerHTML = state.lectures
+      const course = state.courses.find(c => c.code === selectedCourse);
+      document.getElementById('courseFilter').innerHTML = selectedCourse ? `<div class="flex items-center justify-between gap-2 py-2 font-extrabold"><span>محاضرات: ${course?.name || selectedCourse}</span><button onclick="switchTab('lectures')" class="text-sm text-primary-theme">عرض كل المحاضرات</button></div>` : '';
+      const list = state.lectures.filter(l => !selectedCourse || l.courseCode === selectedCourse);
+      document.getElementById('lecturesGrid').innerHTML = !list.length ? '<p class="text-sm">لا توجد محاضرات لهذه المادة بعد</p>' : list
         .filter(l => l.title.toLowerCase().includes(q) || l.courseCode.toLowerCase().includes(q))
         .map(l => `
           <div class="surface p-4 space-y-2.5">
