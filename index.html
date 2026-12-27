@@ -1368,7 +1368,6 @@
       f.style.display = open ? '' : 'none';
       document.getElementById('uploadToggle').textContent = open ? '✖ إغلاق الرفع' : '➕ رفع محاضرة جديدة';
     }
-    const pdfText = {};
     function loadPdfJs() {
       return window.pdfjsLib ? Promise.resolve() : new Promise((ok, fail) => {
         const t = document.createElement('script');
@@ -1377,29 +1376,57 @@
         t.onerror = fail; document.head.appendChild(t);
       });
     }
-    async function extractText(l) {
-      let link = l.url;
-      if (link.startsWith('storage:')) link = check(await sb.storage.from('lectures').createSignedUrl(link.slice(8), 600)).signedUrl;
-      await loadPdfJs();
-      const doc = await pdfjsLib.getDocument({ url: link, isEvalSupported: false }).promise;
-      const pages = [];
-      for (let i = 1; i <= doc.numPages; i++) {
-        const items = (await (await doc.getPage(i)).getTextContent()).items;
-        pages.push(items.map(x => x.str + (x.hasEOL ? '\n' : '')).join('').trim());
-      }
-      return pages.filter(Boolean).join('\n\n');
+    let zoom = 1;
+    function setZoom(step) {
+      zoom = Math.min(3, Math.max(0.6, zoom + step));
+      const t = document.getElementById('vText'), p = document.getElementById('vPages');
+      if (t) t.style.fontSize = 18 * zoom + 'px';
+      if (p) p.style.width = 100 * zoom + '%';
+      document.getElementById('vZoom').textContent = Math.round(zoom * 100) + '%';
     }
-    async function readLecture(id) {
+    async function viewer(title, text, url, bucket, extra = '') {
+      zoom = 1;
+      const b = 'class="btn-primary px-4 py-2 rounded-xl"';
+      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(title))}</h3><div class="flex gap-2 items-center my-2"><button ${b} onclick="setZoom(0.2)">➕</button><button ${b} onclick="setZoom(-0.2)">➖</button><span id="vZoom">100%</span></div><div style="height:66vh;overflow:auto;direction:ltr"><div id="vText" dir="auto" style="white-space:pre-wrap;line-height:2;font-size:18px">${esc(plain(text))}</div><div id="vPages" style="width:100%"></div></div><div class="flex gap-2 flex-wrap mt-2">${extra}</div>`);
+      d.style.width = 'min(98vw,900px)';
+      d.style.maxWidth = '98vw';
+      if (!url) return;
+      const box = d.querySelector('#vPages');
+      box.textContent = 'جاري فتح الملف...';
+      try {
+        let link = url;
+        if (link.startsWith('storage:')) link = check(await sb.storage.from(bucket).createSignedUrl(link.slice(8), 3600)).signedUrl;
+        if (/\.(jpe?g|png|webp)($|\?)|^data:image/i.test(url)) {
+          const img = new Image(); img.src = link; img.style.width = '100%';
+          box.replaceChildren(img); return;
+        }
+        await loadPdfJs();
+        const doc = await pdfjsLib.getDocument({ url: link, isEvalSupported: false }).promise;
+        box.textContent = '';
+        const lazy = new IntersectionObserver(list => list.forEach(async e => {
+          if (!e.isIntersecting) return;
+          lazy.unobserve(e.target);
+          const page = await doc.getPage(Number(e.target.dataset.n));
+          const vp = page.getViewport({ scale: 1400 / page.getViewport({ scale: 1 }).width });
+          e.target.width = vp.width; e.target.height = vp.height;
+          await page.render({ canvasContext: e.target.getContext('2d'), viewport: vp }).promise;
+        }), { root: box.parentElement, rootMargin: '600px' });
+        for (let i = 1; i <= doc.numPages; i++) {
+          const c = document.createElement('canvas');
+          c.dataset.n = i; c.width = 1000; c.height = 1414;
+          c.style.cssText = 'width:100%;display:block;margin-bottom:8px;background:#fff';
+          box.appendChild(c); lazy.observe(c);
+        }
+      } catch (e) { console.error(e); box.textContent = 'تعذر فتح الملف'; }
+    }
+    function readLecture(id) {
       const l = state.lectures.find(x => x.id === id);
       if (!l) return;
-      let text = plain(l.content) || pdfText[id] || '';
-      if (!text && /(^storage:.*\.pdf$)|(\.pdf($|\?))|(^data:application\/pdf)/i.test(l.url || '')) {
-        sheet('<p class="font-bold">جاري تحويل الملف إلى نص...</p>');
-        try { text = pdfText[id] = await extractText(l); } catch (e) { console.error(e); }
-        if (text && hasPerm('lectures')) { l.content = text; saveState(); }
-      }
-      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(l.title))}</h3><div style="white-space:pre-wrap;line-height:2.1;font-size:17px;max-height:60vh;overflow:auto" class="my-3">${text ? esc(text) : 'تعذر استخراج نص من هذا الملف (قد يكون صوراً ممسوحة). افتحه بزر PDF.'}</div><div class="flex gap-2 flex-wrap">${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}</div>`);
-      d.style.width = 'min(96vw,720px)';
+      viewer(l.title, l.content, l.content ? '' : l.url, 'lectures', `${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}`);
+    }
+    function readQa(id) {
+      const q = state.qa.find(x => x.id === id);
+      if (q) viewer(q.course || 'مشاركة', q.content, q.fileData, 'qa');
     }
     function editText(id) {
       const l = state.lectures.find(x => x.id === id);
@@ -1414,7 +1441,7 @@
     function openAi(id) {
       if (!currentUser) return showToast('سجل الدخول أولاً', 'warn');
       const l = state.lectures.find(x => x.id === id);
-      aiContext = l ? plain(l.title) + '\n' + (plain(l.content) || pdfText[id] || '') : '';
+      aiContext = l ? plain(l.title) + '\n' + plain(l.content) : '';
       const d = sheet(`<h3 class="font-extrabold">✨ المساعد الذكي</h3>${l ? `<p class="text-xs">عن محاضرة: ${esc(plain(l.title))}</p>` : ''}<textarea id="aiQ" rows="3" placeholder="اكتب سؤالك" ${field}></textarea><label class="text-sm">أضف صورة (اختياري)<input id="aiImg" type="file" accept="image/*" ${field}></label><button id="aiGo" class="btn-primary px-4 py-2 rounded-xl" onclick="askAi()">إرسال</button><div id="aiA" class="text-sm mt-3" style="white-space:pre-wrap;max-height:40vh;overflow:auto"></div><p class="text-xs mt-2">قد يخطئ المساعد، وتُرسل أسئلتك وصورك إلى خدمة Google. لا ترسل معلومات خاصة.</p>`);
       d.style.width = 'min(96vw,620px)';
     }
@@ -1563,6 +1590,7 @@
     });
 
     async function previewQaFile(id) {
+      return readQa(id);
       const found = state.qa.find(x => x.id === id);
       if (found?.fileData?.startsWith('storage:')) {
         const tab = window.open('', '_blank');
@@ -1611,6 +1639,7 @@
           ` : ''}
           <div class="flex items-center justify-between pt-2 border-t border-[var(--border-color)] text-xs">
             <a target="_blank" href="https://wa.me/?text=${encodeURIComponent(item.kind + ' (' + item.course + '): ' + item.content)}" class="text-emerald-600 font-bold"><i class="fa-brands fa-whatsapp"></i> مشاركة واتساب</a>
+            <button onclick="readQa('${item.id}')" class="font-bold">📖 قراءة وتكبير</button>
             ${item.owner === currentUser?.id || hasPerm('qa') ? `<button onclick="deleteQa('${item.id}')" class="text-rose-500 font-bold">حذف</button>` : ''}
           </div>
         </div>
