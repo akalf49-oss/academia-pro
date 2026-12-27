@@ -142,6 +142,8 @@
     #appLangSelect { padding: 6px 4px !important; max-width: 90px; }
     table { display: block; overflow-x: auto; }
   }
+  #addLectureForm { border: 2px dashed var(--border-color); border-radius: 1rem; padding: 14px; margin: 10px 0; }
+  #lecturesGrid > * { border-radius: 1.25rem; border-top: 5px solid #2f6f6a; box-shadow: 0 6px 18px rgba(0,0,0,.08); }
 </style>
 </head>
 <body>
@@ -330,7 +332,7 @@
               <div id="currentUserName" class="text-xs font-extrabold leading-tight">المستخدم</div>
               <div id="sessionTimerDisplay" class="text-[10px] font-mono text-primary-theme font-bold">00:00m</div>
             </div>
-            <button onclick="openStatement()" title="كشفي" class="px-2 text-lg">🧾</button><button onclick="openPassword()" title="كلمة السر" class="px-2 text-lg">🔑</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
+            <button onclick="openAi()" title="المساعد الذكي" class="px-2 text-lg">✨</button><button onclick="openStatement()" title="كشفي" class="px-2 text-lg">🧾</button><button onclick="openPassword()" title="كلمة السر" class="px-2 text-lg">🔑</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
               <i class="fa-solid fa-right-from-bracket"></i>
             </button>
           </div>
@@ -574,7 +576,8 @@
               <input id="lectureSearchInput" oninput="renderLectures()" type="text" placeholder="بحث في المحاضرات..." class="px-3.5 py-2 rounded-xl muted-box text-sm w-64 outline-none" />
             </div>
             <div id="courseFilter"></div>
-            <form id="addLectureForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-[var(--border-color)]">
+            <button type="button" id="uploadToggle" onclick="toggleUpload()" class="btn-primary px-4 py-2 rounded-xl text-sm" style="display:none">➕ رفع محاضرة جديدة</button>
+            <form id="addLectureForm" style="display:none" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-[var(--border-color)]">
               <input id="lecTitle" type="text" required placeholder="عنوان المحاضرة" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <select id="lecCourse" class="px-3 py-2 rounded-xl muted-box text-sm outline-none"></select>
               <select id="lecType" class="px-3 py-2 rounded-xl muted-box text-sm outline-none">
@@ -582,6 +585,7 @@
                 <option value="IMAGE">صورة علمية</option>
                 <option value="VIDEO">فيديو محاضرة</option>
               </select>
+              <textarea id="lecContent" rows="6" placeholder="نص المحاضرة المكتوبة (اختياري)" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" style="grid-column:1/-1"></textarea>
               <input id="lecFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <input id="lecUrl" type="url" placeholder="رابط الملف أو الفيديو (اختياري)" class="px-3 py-2 rounded-xl muted-box text-sm outline-none" />
               <button type="submit" class="btn-primary px-4 py-2 rounded-xl text-sm font-extrabold">
@@ -1052,7 +1056,7 @@
     const sb = window.supabase.createClient('https://dyoxebjsntqfmimbqhll.supabase.co', 'sb_publishable_vJqLSuURbS5Au_1aVAqKcw_rwOhrr7-');
     const COLS = {
       courses: ['id','name','code','professor','desc','image'],
-      lectures: ['id','title','courseCode','type','url','date'],
+      lectures: ['id','title','courseCode','type','url','date','content'],
       qa: ['id','kind','course','content','author','fileName','fileType','fileData'],
       attendance: ['id','name','code','method','time','status'],
       payments: ['id','student','note','amount','currency','status'],
@@ -1358,6 +1362,52 @@
       alert(error ? 'تعذر الحفظ' : 'تم حفظ القسط');
     }
 
+
+    function toggleUpload() {
+      const f = document.getElementById('addLectureForm'), open = f.style.display === 'none';
+      f.style.display = open ? '' : 'none';
+      document.getElementById('uploadToggle').textContent = open ? '✖ إغلاق الرفع' : '➕ رفع محاضرة جديدة';
+    }
+    function readLecture(id) {
+      const l = state.lectures.find(x => x.id === id);
+      if (!l) return;
+      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(l.title))}</h3><div style="white-space:pre-wrap;line-height:2.1;font-size:17px;max-height:60vh;overflow:auto" class="my-3">${l.content ? esc(plain(l.content)) : 'لا يوجد نص مكتوب لهذه المحاضرة.'}</div><div class="flex gap-2 flex-wrap">${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}</div>`);
+      d.style.width = 'min(96vw,720px)';
+    }
+    function editText(id) {
+      const l = state.lectures.find(x => x.id === id);
+      const d = sheet(`<textarea id="txt" rows="14" ${field}></textarea><button class="btn-primary px-4 py-2 rounded-xl" onclick="saveText('${id}')">حفظ</button>`);
+      d.querySelector('#txt').value = plain(l.content);
+    }
+    function saveText(id) {
+      state.lectures.find(x => x.id === id).content = document.getElementById('txt').value.trim();
+      saveState(); readLecture(id);
+    }
+    let aiContext = '';
+    function openAi(id) {
+      if (!currentUser) return showToast('سجل الدخول أولاً', 'warn');
+      const l = state.lectures.find(x => x.id === id);
+      aiContext = l ? plain(l.title) + '\n' + plain(l.content) : '';
+      const d = sheet(`<h3 class="font-extrabold">✨ المساعد الذكي</h3>${l ? `<p class="text-xs">عن محاضرة: ${esc(plain(l.title))}</p>` : ''}<textarea id="aiQ" rows="3" placeholder="اكتب سؤالك" ${field}></textarea><label class="text-sm">أضف صورة (اختياري)<input id="aiImg" type="file" accept="image/*" ${field}></label><button id="aiGo" class="btn-primary px-4 py-2 rounded-xl" onclick="askAi()">إرسال</button><div id="aiA" class="text-sm mt-3" style="white-space:pre-wrap;max-height:40vh;overflow:auto"></div><p class="text-xs mt-2">قد يخطئ المساعد، وتُرسل أسئلتك وصورك إلى خدمة Google. لا ترسل معلومات خاصة.</p>`);
+      d.style.width = 'min(96vw,620px)';
+    }
+    async function smallImage(file) {
+      const bmp = await createImageBitmap(file), k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k;
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+    }
+    async function askAi() {
+      const out = document.getElementById('aiA'), go = document.getElementById('aiGo'), file = document.getElementById('aiImg').files[0];
+      go.disabled = true; out.textContent = 'جاري التفكير...';
+      try {
+        const { data, error } = await sb.functions.invoke('ai-assist', { body: { question: document.getElementById('aiQ').value, context: aiContext, image: file ? await smallImage(file) : null } });
+        if (error) { let m = 'تعذر الاتصال'; try { m = (await error.context.json()).error; } catch {} out.textContent = m; }
+        else out.textContent = data.answer;
+      } catch { out.textContent = 'تعذر قراءة الصورة أو الاتصال'; }
+      go.disabled = false;
+    }
+
     function switchTab(tab) {
       if (tab === 'lectures') { selectedCourse = ''; document.getElementById('lectureSearchInput').value = ''; renderLectures(); }
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
@@ -1601,6 +1651,7 @@
     function renderLectures() {
       const q = (document.getElementById('lectureSearchInput').value || '').toLowerCase();
       const course = state.courses.find(c => c.code === selectedCourse);
+      document.getElementById('uploadToggle').style.display = hasPerm('lectures') ? '' : 'none';
       document.getElementById('courseFilter').innerHTML = selectedCourse ? `<div class="flex items-center justify-between gap-2 py-2 font-extrabold"><span>محاضرات: ${course?.name || selectedCourse}</span><button onclick="switchTab('lectures')" class="text-sm text-primary-theme">عرض كل المحاضرات</button></div>` : '';
       const list = state.lectures.filter(l => !selectedCourse || l.courseCode === selectedCourse);
       document.getElementById('lecturesGrid').innerHTML = !list.length ? '<p class="text-sm">لا توجد محاضرات لهذه المادة بعد</p>' : list
@@ -1611,7 +1662,7 @@
             <h4 class="font-extrabold text-sm">${l.title}</h4>
             <div class="text-xs text-[var(--text-muted)]">${l.date}</div>
             <div class="flex justify-between text-sm font-bold">
-              ${l.url ? `<button onclick="openLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl"><i class="fa-solid fa-book-open me-1"></i> قراءة</button>` : '<span class="text-xs">لا يوجد ملف</span>'}
+              <span class="flex gap-2 flex-wrap"><button onclick="readLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📖 قراءة</button>${l.url ? `<button onclick="openLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📄 PDF</button>` : ''}<button onclick="openAi('${l.id}')" class="px-2 py-1.5">✨ اسأل</button></span>
               ${hasPerm('lectures') ? `<button onclick="editItem('lectures','${l.id}')">تعديل</button>` : ''}
               ${hasPerm('lectures') ? `<button onclick="deleteLecture('${l.id}')" class="text-rose-500">حذف</button>` : ''}
             </div>
@@ -1639,7 +1690,7 @@
         title: document.getElementById('lecTitle').value.trim(),
         courseCode: document.getElementById('lecCourse').value,
         type: document.getElementById('lecType').value,
-        url: stored || document.getElementById('lecUrl').value.trim(),
+        url: stored || document.getElementById('lecUrl').value.trim(), content: document.getElementById('lecContent').value.trim(),
         date: new Date().toISOString().slice(0, 10)
       });
       saveState(); form.reset(); renderLectures(); renderArchive(); renderDashboard();
