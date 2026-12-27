@@ -1368,10 +1368,37 @@
       f.style.display = open ? '' : 'none';
       document.getElementById('uploadToggle').textContent = open ? '✖ إغلاق الرفع' : '➕ رفع محاضرة جديدة';
     }
-    function readLecture(id) {
+    const pdfText = {};
+    function loadPdfJs() {
+      return window.pdfjsLib ? Promise.resolve() : new Promise((ok, fail) => {
+        const t = document.createElement('script');
+        t.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        t.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = t.src.replace('pdf.min', 'pdf.worker.min'); ok(); };
+        t.onerror = fail; document.head.appendChild(t);
+      });
+    }
+    async function extractText(l) {
+      let link = l.url;
+      if (link.startsWith('storage:')) link = check(await sb.storage.from('lectures').createSignedUrl(link.slice(8), 600)).signedUrl;
+      await loadPdfJs();
+      const doc = await pdfjsLib.getDocument({ url: link, isEvalSupported: false }).promise;
+      const pages = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        const items = (await (await doc.getPage(i)).getTextContent()).items;
+        pages.push(items.map(x => x.str + (x.hasEOL ? '\n' : '')).join('').trim());
+      }
+      return pages.filter(Boolean).join('\n\n');
+    }
+    async function readLecture(id) {
       const l = state.lectures.find(x => x.id === id);
       if (!l) return;
-      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(l.title))}</h3><div style="white-space:pre-wrap;line-height:2.1;font-size:17px;max-height:60vh;overflow:auto" class="my-3">${l.content ? esc(plain(l.content)) : 'لا يوجد نص مكتوب لهذه المحاضرة.'}</div><div class="flex gap-2 flex-wrap">${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}</div>`);
+      let text = plain(l.content) || pdfText[id] || '';
+      if (!text && /(^storage:.*\.pdf$)|(\.pdf($|\?))|(^data:application\/pdf)/i.test(l.url || '')) {
+        sheet('<p class="font-bold">جاري تحويل الملف إلى نص...</p>');
+        try { text = pdfText[id] = await extractText(l); } catch (e) { console.error(e); }
+        if (text && hasPerm('lectures')) { l.content = text; saveState(); }
+      }
+      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(l.title))}</h3><div style="white-space:pre-wrap;line-height:2.1;font-size:17px;max-height:60vh;overflow:auto" class="my-3">${text ? esc(text) : 'تعذر استخراج نص من هذا الملف (قد يكون صوراً ممسوحة). افتحه بزر PDF.'}</div><div class="flex gap-2 flex-wrap">${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}</div>`);
       d.style.width = 'min(96vw,720px)';
     }
     function editText(id) {
@@ -1387,7 +1414,7 @@
     function openAi(id) {
       if (!currentUser) return showToast('سجل الدخول أولاً', 'warn');
       const l = state.lectures.find(x => x.id === id);
-      aiContext = l ? plain(l.title) + '\n' + plain(l.content) : '';
+      aiContext = l ? plain(l.title) + '\n' + (plain(l.content) || pdfText[id] || '') : '';
       const d = sheet(`<h3 class="font-extrabold">✨ المساعد الذكي</h3>${l ? `<p class="text-xs">عن محاضرة: ${esc(plain(l.title))}</p>` : ''}<textarea id="aiQ" rows="3" placeholder="اكتب سؤالك" ${field}></textarea><label class="text-sm">أضف صورة (اختياري)<input id="aiImg" type="file" accept="image/*" ${field}></label><button id="aiGo" class="btn-primary px-4 py-2 rounded-xl" onclick="askAi()">إرسال</button><div id="aiA" class="text-sm mt-3" style="white-space:pre-wrap;max-height:40vh;overflow:auto"></div><p class="text-xs mt-2">قد يخطئ المساعد، وتُرسل أسئلتك وصورك إلى خدمة Google. لا ترسل معلومات خاصة.</p>`);
       d.style.width = 'min(96vw,620px)';
     }
