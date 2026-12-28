@@ -332,7 +332,7 @@
               <div id="currentUserName" class="text-xs font-extrabold leading-tight">المستخدم</div>
               <div id="sessionTimerDisplay" class="text-[10px] font-mono text-primary-theme font-bold">00:00m</div>
             </div>
-            <button onclick="openAi()" title="المساعد الذكي" class="px-2 text-lg">✨</button><button onclick="openStatement()" title="كشفي" class="px-2 text-lg">🧾</button><button onclick="openPassword()" title="كلمة السر" class="px-2 text-lg">🔑</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
+            <button onclick="openAi()" title="المساعد الذكي" class="px-2 text-lg">✨</button><button onclick="hub()" title="الدراسة" class="px-2 text-lg">🎓</button><button onclick="openStatement()" title="كشفي" class="px-2 text-lg">🧾</button><button onclick="openPassword()" title="كلمة السر" class="px-2 text-lg">🔑</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
               <i class="fa-solid fa-right-from-bracket"></i>
             </button>
           </div>
@@ -1971,5 +1971,107 @@
     applyDesignTokens();
     changeLanguage(state.lang || 'ar');
   </script>
+<script>
+// ==================== الدراسة: جدول، اختبارات، واجبات، درجات، مراحل ====================
+const DAYS = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+const inp = (id, ph, type = 'text') => `<input id="${id}" type="${type}" placeholder="${ph}" ${field}>`;
+const val = id => document.getElementById(id).value.trim();
+const btn = (label, call) => `<button class="btn-primary px-3 py-1.5 rounded-xl text-sm m-0.5" onclick="${call}">${label}</button>`;
+const isStaff = () => hasPerm('lectures');
+const rows = async q => { const { data, error } = await q; if (error) throw error; return data; };
+async function save(q, tab) { const { error } = await q; if (error) return alert('تعذر الحفظ: ' + error.message); hub(tab); }
+const del = (table, id, tab) => confirm('حذف؟') && save(sb.from(table).delete().eq('id', id), tab);
+const delBtn = (t, id, tab) => isStaff() ? `<button class="text-rose-500 text-xs mx-2" onclick="del('${t}',${id},'${tab}')">حذف</button>` : '';
+function show(tab, html) {
+  const names = { sch: 'الجدول', quiz: 'الاختبارات', hw: 'الواجبات', gr: 'الدرجات', lv: 'المراحل' };
+  const d = sheet(Object.entries(names).filter(([k]) => k !== 'lv' || currentUser.role === 'ADMIN').map(([k, n]) => btn(n, `hub('${k}')`)).join('') + `<h3 class="font-extrabold my-2">${names[tab]}</h3><div style="max-height:65vh;overflow:auto">${html}</div>`);
+  d.style.width = 'min(96vw,640px)';
+}
+const card = h => `<div class="muted-box rounded-xl p-3 my-2 text-sm">${h}</div>`;
+async function hub(tab = 'sch') {
+  if (!currentUser) return;
+  try {
+    let h = '';
+    if (tab === 'sch') {
+      const list = await rows(sb.from('schedule').select('*').order('day').order('at'));
+      const today = new Date().getDay();
+      h = list.map(x => card(`<b>${DAYS[x.day]}${x.day === today ? ' (اليوم)' : ''}</b> — ${esc(x.at)} — ${esc(x.title)} <span class="text-xs">${esc(x.level)}</span>${delBtn('schedule', x.id, 'sch')}`)).join('') || 'الجدول فارغ';
+      if (isStaff()) h += `<hr class="my-2"><select id="sDay" ${field}>${DAYS.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>${inp('sAt', 'الوقت', 'time')}${inp('sTitle', 'المادة أو الامتحان')}${inp('sLevel', 'المرحلة (فارغ = الكل)')}${btn('إضافة', 'addSchedule()')}`;
+    } else if (tab === 'quiz') {
+      const [list, res] = await Promise.all([rows(sb.from('quizzes').select('*').order('id', { ascending: false })), rows(sb.from('quiz_results').select('*'))]);
+      h = list.map(q => {
+        const mine = res.find(r => r.quiz_id === q.id && r.student === currentUser.id);
+        const all = isStaff() ? res.filter(r => r.quiz_id === q.id).map(r => `<div class="text-xs">${esc(r.email)}: ${r.score}/${r.total}</div>`).join('') : '';
+        return card(`<b>${esc(q.title)}</b> ${mine ? `— درجتك ${mine.score}/${mine.total}` : btn('ابدأ', `takeQuiz(${q.id})`)}${delBtn('quizzes', q.id, 'quiz')}${all}`);
+      }).join('') || 'لا توجد اختبارات';
+      if (isStaff()) h += `<hr class="my-2">${inp('qTitle', 'عنوان الاختبار')}${inp('qLevel', 'المرحلة (فارغ = الكل)')}<textarea id="qText" rows="5" ${field} placeholder="كل سؤال بسطر، وضع * بعد الجواب الصحيح:&#10;عاصمة العراق؟ | بغداد* | البصرة | الموصل"></textarea>${btn('نشر الاختبار', 'addQuiz()')}`;
+    } else if (tab === 'hw') {
+      const [list, subs] = await Promise.all([rows(sb.from('assignments').select('*').order('due', { ascending: false })), rows(sb.from('submissions').select('*'))]);
+      h = list.map(a => {
+        const mine = subs.find(s => s.assignment_id === a.id && s.student === currentUser.id);
+        const work = isStaff()
+          ? subs.filter(s => s.assignment_id === a.id).map(s => `<div class="text-xs">${esc(s.email)} — ${s.grade ?? 'بلا درجة'} ${btn('فتح', `openSub('${encodeURIComponent(s.path)}')`)}${btn('درجة', `gradeSub(${a.id},'${s.student}')`)}</div>`).join('')
+          : (mine ? `<div>تم التسليم ${mine.grade != null ? '— الدرجة: ' + mine.grade : ''}</div>` : '') + (mine?.grade == null ? `<input id="f${a.id}" type="file" accept="application/pdf,image/*" ${field}>${btn('رفع الحل', `sendHw(${a.id})`)}` : '');
+        return card(`<b>${esc(a.title)}</b> — آخر موعد ${esc(a.due)}${delBtn('assignments', a.id, 'hw')}<div>${esc(a.details)}</div>${work}`);
+      }).join('') || 'لا توجد واجبات';
+      if (isStaff()) h += `<hr class="my-2">${inp('hTitle', 'عنوان الواجب')}${inp('hDet', 'التفاصيل')}${inp('hDue', '', 'date')}${inp('hLevel', 'المرحلة (فارغ = الكل)')}${btn('نشر الواجب', 'addHw()')}`;
+    } else if (tab === 'gr') {
+      const list = await rows(sb.from('grades').select('*').order('id', { ascending: false }));
+      h = list.map(g => card(`${isStaff() ? esc(g.student_email) + ' — ' : ''}<b>${esc(g.course)}</b> — ${esc(g.kind)}: ${g.score}${delBtn('grades', g.id, 'gr')}`)).join('') || 'لا توجد درجات';
+      if (isStaff()) h += `<hr class="my-2">${inp('gMail', 'إيميل الطالب', 'email')}${inp('gCourse', 'المادة')}${inp('gKind', 'سعي / نصفي / نهائي')}${inp('gScore', 'الدرجة', 'number')}${btn('حفظ الدرجة', 'addGrade()')}`;
+    } else {
+      const courses = await rows(sb.from('courses').select('id,name,level'));
+      h = '<p>اكتب المرحلة بنفس الصيغة للطالب وللمادة، مثل: 1</p>' + courses.map(c => card(`${esc(c.name)} — المرحلة: ${esc(c.level) || 'الكل'}`)).join('') + `<select id="lCourse" ${field}>${courses.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>${inp('lcLevel', 'مرحلة المادة')}${btn('حفظ للمادة', 'setCourseLevel()')}<hr class="my-2">${inp('lMail', 'إيميل الطالب', 'email')}${inp('lsLevel', 'مرحلة الطالب')}${btn('حفظ للطالب', 'setStudentLevel()')}`;
+    }
+    show(tab, h);
+  } catch (e) { console.error(e); show(tab, 'تعذر التحميل'); }
+}
+function addSchedule() { if (!val('sAt') || !val('sTitle')) return alert('أكمل الحقول'); save(sb.from('schedule').insert({ day: Number(val('sDay')), at: val('sAt'), title: val('sTitle'), level: val('sLevel') }), 'sch'); }
+async function addQuiz() {
+  const answers = [], questions = [];
+  for (const line of val('qText').split('\n').filter(l => l.trim())) {
+    const [q, ...o] = line.split('|').map(x => x.trim()), right = o.findIndex(x => x.endsWith('*'));
+    if (o.length < 2 || right < 0) return alert('سطر غير صحيح: ' + line);
+    answers.push(right); questions.push({ q, o: o.map(x => x.replace(/\*$/, '')) });
+  }
+  if (!val('qTitle') || !questions.length) return alert('أكمل الحقول');
+  const { data, error } = await sb.from('quizzes').insert({ title: val('qTitle'), level: val('qLevel'), questions }).select('id').single();
+  if (error) return alert('تعذر الحفظ');
+  save(sb.from('quiz_keys').insert({ quiz_id: data.id, answers }), 'quiz');
+}
+async function takeQuiz(id) {
+  const q = await rows(sb.from('quizzes').select('*').eq('id', id).single());
+  show('quiz', q.questions.map((x, i) => card(`<b>${i + 1}. ${esc(x.q)}</b>${x.o.map((o, j) => `<label class="block py-1"><input type="radio" name="a${i}" value="${j}"> ${esc(o)}</label>`).join('')}`)).join('') + btn('تسليم (محاولة واحدة)', `sendQuiz(${id},${q.questions.length})`));
+}
+async function sendQuiz(id, n) {
+  const ans = Array.from({ length: n }, (_, i) => Number(document.querySelector(`input[name="a${i}"]:checked`)?.value ?? -1));
+  if (ans.includes(-1)) return alert('أجب عن كل الأسئلة');
+  const { data, error } = await sb.rpc('submit_quiz', { qid: id, ans });
+  if (error) return alert('تعذر التسليم');
+  alert('درجتك: ' + data); hub('quiz');
+}
+function addHw() { if (!val('hTitle') || !val('hDue')) return alert('أكمل العنوان والموعد'); save(sb.from('assignments').insert({ title: val('hTitle'), details: val('hDet'), due: val('hDue'), level: val('hLevel') }), 'hw'); }
+async function sendHw(id) {
+  const file = document.getElementById('f' + id).files[0];
+  if (!file) return alert('اختر ملف');
+  const path = currentUser.id + '/' + crypto.randomUUID();
+  const up = await sb.storage.from('submissions').upload(path, file);
+  if (up.error) return alert('تعذر الرفع (PDF أو صورة حتى 10 MB)');
+  save(sb.from('submissions').upsert({ assignment_id: id, student: currentUser.id, path }), 'hw');
+}
+async function openSub(path) {
+  const tab = window.open('', '_blank');
+  const { data, error } = await sb.storage.from('submissions').createSignedUrl(decodeURIComponent(path), 600);
+  if (error) { tab?.close(); return alert('تعذر الفتح'); }
+  if (tab) tab.location.href = data.signedUrl; else location.href = data.signedUrl;
+}
+function gradeSub(a, student) { const g = prompt('الدرجة'); if (g && !isNaN(g)) save(sb.from('submissions').update({ grade: Number(g) }).eq('assignment_id', a).eq('student', student), 'hw'); }
+function addGrade() { if (!val('gMail') || !val('gCourse') || !val('gScore')) return alert('أكمل الحقول'); save(sb.from('grades').insert({ student_email: val('gMail').toLowerCase(), course: val('gCourse'), kind: val('gKind'), score: Number(val('gScore')) }), 'gr'); }
+function setCourseLevel() { save(sb.from('courses').update({ level: val('lcLevel') }).eq('id', val('lCourse')), 'lv'); }
+async function setStudentLevel() {
+  const { data, error } = await sb.from('profiles').update({ level: val('lsLevel') }).eq('email', val('lMail').toLowerCase()).select('id');
+  alert(error || !data.length ? 'لم يتم الحفظ، تأكد من الإيميل' : 'تم الحفظ');
+}
+</script>
 </body>
 </html>
