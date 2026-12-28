@@ -1305,7 +1305,8 @@
     const plain = v => { const t = document.createElement('textarea'); t.innerHTML = v || ''; return t.value; };
     function sheet(html) {
       let d = document.getElementById('sheet');
-      if (!d) { d = document.createElement('dialog'); d.id = 'sheet'; d.className = 'surface p-5 rounded-2xl'; d.style.cssText = 'width:min(92vw,440px);color:inherit;margin:auto'; document.body.appendChild(d); }
+      if (!d) { d = document.createElement('dialog'); d.id = 'sheet'; d.className = 'surface p-5 rounded-2xl'; d.addEventListener('close', () => { if (document.fullscreenElement) document.exitFullscreen(); }); document.body.appendChild(d); }
+      d.style.cssText = 'width:min(92vw,440px);color:inherit;margin:auto';
       d.innerHTML = html + '<button class="mt-3 text-sm" onclick="this.closest(\'dialog\').close()">إغلاق</button>';
       if (!d.open) d.showModal();
       return d;
@@ -1387,7 +1388,7 @@
     async function viewer(title, text, url, bucket, extra = '') {
       zoom = 1;
       const b = 'class="btn-primary px-4 py-2 rounded-xl"';
-      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(title))}</h3><div class="flex gap-2 items-center my-2"><button ${b} onclick="setZoom(0.2)">➕</button><button ${b} onclick="setZoom(-0.2)">➖</button><span id="vZoom">100%</span></div><div style="height:66vh;overflow:auto;direction:ltr"><div id="vText" dir="auto" style="white-space:pre-wrap;line-height:2;font-size:18px">${esc(plain(text))}</div><div id="vPages" style="width:100%"></div></div><div class="flex gap-2 flex-wrap mt-2">${extra}</div>`);
+      const d = sheet(`<h3 class="font-extrabold text-lg">${esc(plain(title))}</h3><div class="flex gap-2 items-center my-2"><button ${b} onclick="setZoom(0.2)">➕</button><button ${b} onclick="setZoom(-0.2)">➖</button><span id="vZoom">100%</span><button id="vFull" class="btn-primary px-3 py-1.5 rounded-xl" onclick="toggleFull()">⛶ ملء الشاشة</button></div><div style="height:66vh;overflow:auto;direction:ltr"><div id="vText" dir="auto" style="white-space:pre-wrap;line-height:2;font-size:18px">${esc(plain(text))}</div><div id="vPages" style="width:100%"></div></div><div class="flex gap-2 flex-wrap mt-2">${extra}</div>`);
       d.style.width = 'min(98vw,900px)';
       d.style.maxWidth = '98vw';
       if (!url) return;
@@ -2072,6 +2073,32 @@ async function setStudentLevel() {
   const { data, error } = await sb.from('profiles').update({ level: val('lsLevel') }).eq('email', val('lMail').toLowerCase()).select('id');
   alert(error || !data.length ? 'لم يتم الحفظ، تأكد من الإيميل' : 'تم الحفظ');
 }
+</script>
+<script>
+function toggleFull() {
+  const d = document.getElementById('sheet'), body = document.getElementById('vBody'), on = d.dataset.full !== '1' || d.style.height !== '100dvh';
+  d.dataset.full = on ? '1' : '';
+  Object.assign(d.style, on ? { width: '100vw', maxWidth: '100vw', height: '100dvh', maxHeight: '100dvh', borderRadius: '0' } : { width: '96vw', maxWidth: '900px', height: '', maxHeight: '', borderRadius: '' });
+  body.style.height = on ? 'calc(100dvh - 170px)' : '68vh';
+  document.getElementById('vFull').textContent = on ? '🗗 تصغير' : '⛶ ملء الشاشة';
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) document.exitFullscreen();
+}
+// بطاقة "يومك": محاضرات اليوم والواجبات القريبة
+async function renderToday() {
+  const ann = document.getElementById('annBox');
+  if (!currentUser || !ann) return;
+  let box = document.getElementById('todayBox');
+  if (!box) { box = document.createElement('div'); box.id = 'todayBox'; ann.before(box); }
+  const day = new Date(), today = day.toLocaleDateString('en-CA');
+  const [sch, hw] = await Promise.all([
+    sb.from('schedule').select('*').eq('day', day.getDay()).order('at'),
+    sb.from('assignments').select('*').gte('due', today).order('due').limit(3)]);
+  if (sch.error || hw.error) return;
+  box.innerHTML = `<div class="surface p-4 mb-4 text-sm"><h3 class="font-extrabold">🌤️ يومك — ${DAYS[day.getDay()]}</h3>${sch.data.map(x => `<div class="py-1">🕘 ${esc(x.at)} — ${esc(x.title)}</div>`).join('') || '<div class="py-1">لا توجد محاضرات في الجدول اليوم</div>'}${hw.data.map(a => `<div class="py-1">📝 ${esc(a.title)} — آخر موعد ${esc(a.due)}</div>`).join('')}<button class="btn-primary px-3 py-1.5 rounded-xl mt-1" onclick="hub('sch')">الجدول كامل</button></div>`;
+}
+const baseAnnouncements = renderAnnouncements;
+renderAnnouncements = async () => { await baseAnnouncements(); await renderToday(); };
 </script>
 </body>
 </html>
