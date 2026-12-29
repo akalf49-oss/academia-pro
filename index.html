@@ -145,6 +145,7 @@
   #addLectureForm { border: 2px dashed var(--border-color); border-radius: 1rem; padding: 14px; margin: 10px 0; }
   #lecturesGrid > * { border-radius: 1.25rem; border-top: 5px solid #2f6f6a; box-shadow: 0 6px 18px rgba(0,0,0,.08); }
 </style>
+<style>button, select, [onclick] { touch-action: manipulation; } @media (pointer: coarse) { button, select, input { min-height: 44px; } }</style>
 </head>
 <body>
   <!-- Toast Notifications -->
@@ -332,7 +333,7 @@
               <div id="currentUserName" class="text-xs font-extrabold leading-tight">المستخدم</div>
               <div id="sessionTimerDisplay" class="text-[10px] font-mono text-primary-theme font-bold">00:00m</div>
             </div>
-            <button onclick="openAi()" title="المساعد الذكي" class="px-2 text-lg">✨</button><button onclick="hub()" title="الدراسة" class="px-2 text-lg">🎓</button><button onclick="openStatement()" title="كشفي" class="px-2 text-lg">🧾</button><button onclick="openPassword()" title="كلمة السر" class="px-2 text-lg">🔑</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
+            <button onclick="openMenu()" title="خدماتي" class="btn-primary px-3 py-2 rounded-xl text-lg">▦</button><button onclick="logoutUser()" class="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 hover:bg-rose-500 hover:text-white transition" title="تسجيل الخروج">
               <i class="fa-solid fa-right-from-bracket"></i>
             </button>
           </div>
@@ -1072,7 +1073,7 @@
         if (!snap[t]) continue;
         const old = snap[t], now = snapshot(t);
         for (const [id, j] of now) {
-          if (!old.has(id)) check(await sb.from(t).insert(JSON.parse(j)));
+          if (!old.has(id)) { check(await sb.from(t).insert(JSON.parse(j))); if (t === 'lectures') notify('محاضرة جديدة: ' + plain(JSON.parse(j).title)); }
           else if (old.get(id) !== j) check(await sb.from(t).update(JSON.parse(j)).eq('id', id));
           old.set(id, j);
         }
@@ -1341,6 +1342,7 @@
       const { error } = await sb.from('announcements').insert({ body });
       if (error) return showToast('تعذر النشر', 'error');
       renderAnnouncements();
+      notify('إعلان: ' + body);
     }
     async function delAnn(id) { if (confirm('حذف الإعلان؟')) { await sb.from('announcements').delete().eq('id', id); renderAnnouncements(); } }
     async function openStatement() {
@@ -1423,6 +1425,7 @@
     function readLecture(id) {
       const l = state.lectures.find(x => x.id === id);
       if (!l) return;
+      markRead(id);
       viewer(l.title, l.content, l.content ? '' : l.url, 'lectures', `${l.url ? `<button class="btn-primary px-3 py-2 rounded-xl" onclick="openLecture('${l.id}')">📄 PDF</button>` : ''}<button class="btn-primary px-3 py-2 rounded-xl" onclick="openAi('${l.id}')">✨ اسأل عنها</button>${hasPerm('lectures') ? `<button class="px-2" onclick="editText('${l.id}')">تعديل النص</button>` : ''}`);
     }
     function readQa(id) {
@@ -1710,7 +1713,7 @@
       const course = state.courses.find(c => c.code === selectedCourse);
       document.getElementById('uploadToggle').style.display = hasPerm('lectures') ? '' : 'none';
       document.getElementById('courseFilter').innerHTML = selectedCourse ? `<div class="flex items-center justify-between gap-2 py-2 font-extrabold"><span>محاضرات: ${course?.name || selectedCourse}</span><button onclick="switchTab('lectures')" class="text-sm text-primary-theme">عرض كل المحاضرات</button></div>` : '';
-      const list = state.lectures.filter(l => !selectedCourse || l.courseCode === selectedCourse);
+      const list = state.lectures.filter(l => !selectedCourse || l.courseCode === selectedCourse).reverse();
       document.getElementById('lecturesGrid').innerHTML = !list.length ? '<p class="text-sm">لا توجد محاضرات لهذه المادة بعد</p>' : list
         .filter(l => l.title.toLowerCase().includes(q) || l.courseCode.toLowerCase().includes(q))
         .map(l => `
@@ -1719,7 +1722,7 @@
             <h4 class="font-extrabold text-sm">${l.title}</h4>
             <div class="text-xs text-[var(--text-muted)]">${l.date}</div>
             <div class="flex justify-between text-sm font-bold">
-              <span class="flex gap-2 flex-wrap"><button onclick="readLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📖 قراءة</button>${l.url ? `<button onclick="openLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📄 PDF</button>` : ''}<button onclick="openAi('${l.id}')" class="px-2 py-1.5">✨ اسأل</button></span>
+              <span class="flex gap-2 flex-wrap"><button onclick="readLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📖 قراءة${wasRead(l.id) ? ' ✅' : ''}</button>${l.url ? `<button onclick="openLecture('${l.id}')" class="btn-primary px-3 py-1.5 rounded-xl">📄 PDF</button>` : ''}<button onclick="openAi('${l.id}')" class="px-2 py-1.5">✨ اسأل</button></span>
               ${hasPerm('lectures') ? `<button onclick="editItem('lectures','${l.id}')">تعديل</button>` : ''}
               ${hasPerm('lectures') ? `<button onclick="deleteLecture('${l.id}')" class="text-rose-500">حذف</button>` : ''}
             </div>
@@ -2051,7 +2054,7 @@ async function sendQuiz(id, n) {
   if (error) return alert('تعذر التسليم');
   alert('درجتك: ' + data); hub('quiz');
 }
-function addHw() { if (!val('hTitle') || !val('hDue')) return alert('أكمل العنوان والموعد'); save(sb.from('assignments').insert({ title: val('hTitle'), details: val('hDet'), due: val('hDue'), level: val('hLevel') }), 'hw'); }
+function addHw() { if (!val('hTitle') || !val('hDue')) return alert('أكمل العنوان والموعد'); notify('واجب جديد: ' + val('hTitle')); save(sb.from('assignments').insert({ title: val('hTitle'), details: val('hDet'), due: val('hDue'), level: val('hLevel') }), 'hw'); }
 async function sendHw(id) {
   const file = document.getElementById('f' + id).files[0];
   if (!file) return alert('اختر ملف');
@@ -2099,6 +2102,297 @@ async function renderToday() {
 }
 const baseAnnouncements = renderAnnouncements;
 renderAnnouncements = async () => { await baseAnnouncements(); await renderToday(); };
+</script>
+<script>
+const readKey = () => 'read:' + currentUser?.id;
+const readList = () => { try { return JSON.parse(localStorage.getItem(readKey())) || []; } catch { return []; } };
+const wasRead = id => readList().includes(id);
+function markRead(id) { if (wasRead(id)) return; try { localStorage.setItem(readKey(), JSON.stringify([...readList(), id])); } catch {} renderLectures(); }
+function notify(body) { sb.functions.invoke('notify', { body: { action: 'send', body } }).catch(() => {}); }
+function openMenu() {
+  const items = [['🔔','تفعيل الإشعارات','enablePush()'],['📷','حضور QR','attendanceMenu()'],['🚪','الحضور الذكي',"location.href='attend.html'"],['🎓','الدراسة','hub()'],['✨','المساعد الذكي','openAi()'],['🧾','كشفي','openStatement()'],['🔑','كلمة السر','openPassword()']];
+  sheet(`<h3 class="font-extrabold mb-2">خدماتي</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${items.map(([i, n, f]) => `<button class="muted-box rounded-2xl p-4 text-sm font-bold" onclick="${f}"><div style="font-size:28px">${i}</div>${n}</button>`).join('')}</div>`);
+}
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return alert('متصفحك لا يدعم الإشعارات. على iPhone أضف التطبيق للشاشة الرئيسية أولاً.');
+  try {
+    if (await Notification.requestPermission() !== 'granted') return alert('لم تسمح بالإشعارات');
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    const { data, error } = await sb.functions.invoke('notify', { body: { action: 'key' } });
+    if (error) throw error;
+    const key = Uint8Array.from(atob(data.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const res = await sb.from('push_subs').upsert({ endpoint: sub.endpoint, user_id: currentUser.id, sub: sub.toJSON() });
+    if (res.error) throw res.error;
+    alert('تم تفعيل الإشعارات على هذا الجهاز ✅');
+  } catch (e) { console.error(e); alert('تعذر التفعيل: ' + e.message); }
+}
+// إيقاف إشعارات الجهاز عند الخروج
+const baseLogout = logoutUser;
+logoutUser = async () => {
+  try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager.getSubscription(); if (sub) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint); } catch {}
+  await baseLogout();
+};
+</script>
+<script>
+// خزينة المحاضرات: كل مادة ومحاضراتها
+const baseLectures = renderLectures;
+renderLectures = function () {
+  baseLectures();
+  const grid = document.getElementById('lecturesGrid');
+  if (selectedCourse) return;
+  const groups = new Map();
+  for (const el of [...grid.children]) {
+    const id = el.innerHTML.match(/readLecture\('([\w-]+)'\)/)?.[1], l = state.lectures.find(x => x.id === id);
+    if (!l) continue;
+    if (!groups.has(l.courseCode)) groups.set(l.courseCode, []);
+    groups.get(l.courseCode).push(el);
+  }
+  for (const [code, cards] of groups) {
+    const h = document.createElement('h3');
+    h.style.gridColumn = '1/-1'; h.className = 'font-extrabold text-lg mt-3';
+    h.textContent = '📚 ' + plain(state.courses.find(c => c.code === code)?.name || code) + ' (' + cards.length + ')';
+    grid.append(h, ...cards);
+  }
+};
+// حضور QR
+let attTimer;
+const stopAtt = () => clearInterval(attTimer);
+function deviceId() { let d = localStorage.getItem('device'); if (!d) { d = crypto.randomUUID(); localStorage.setItem('device', d); } return d; }
+function attendanceMenu() {
+  if (!hasPerm('lectures')) return sheet('<p>لتسجيل حضورك افتح كاميرا الهاتف وامسح رمز QR المعروض في القاعة.</p>');
+  sheet(`<h3 class="font-extrabold">جلسة حضور</h3><select id="attCourse" ${field}>${state.courses.map(c => `<option value="${esc(plain(c.code))}">${esc(plain(c.name))}</option>`).join('')}</select><label class="text-sm">صفوف القاعة<input id="attRows" type="number" value="6" ${field}></label><label class="text-sm">مقاعد كل صف<input id="attCols" type="number" value="6" ${field}></label><button class="btn-primary px-4 py-2 rounded-xl" onclick="startAtt()">بدء</button>`);
+}
+async function startAtt() {
+  const { data, error } = await sb.from('att_sessions').insert({ course: document.getElementById('attCourse').value, rows: +document.getElementById('attRows').value, cols: +document.getElementById('attCols').value }).select('id,course,rows,cols').single();
+  if (error) return alert('تعذر البدء: ' + error.message);
+  if (!window.QRCode) await new Promise((ok, no) => { const t = document.createElement('script'); t.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'; t.onload = ok; t.onerror = no; document.head.appendChild(t); });
+  const d = sheet(`<h3 class="font-extrabold">امسح لتسجيل الحضور</h3><div id="attQr" style="background:#fff;padding:12px;width:max-content;margin:8px auto"></div><p id="attCount" class="text-center font-bold"></p><div id="heat"></div><button class="btn-primary px-4 py-2 rounded-xl mt-2" onclick="endAtt('${data.id}')">إنهاء الجلسة</button>`);
+  d.style.width = 'min(96vw,640px)';
+  d.addEventListener('close', stopAtt, { once: true });
+  const old = await sb.from('att_sessions').select('id').eq('course', data.course);
+  const history = (await sb.from('att_marks').select('seat').in('session_id', (old.data || []).map(x => x.id).filter(x => x !== data.id).slice(-50))).data || [];
+  let tick = 0, last = '';
+  const run = async () => {
+    const box = document.getElementById('attQr');
+    if (!box || !d.open) return stopAtt();
+    if (tick++ % 2 === 0) {
+      const t = (await sb.rpc('qr_token', { sid: data.id })).data;
+      if (t && t !== last) { last = t; box.innerHTML = ''; new QRCode(box, { text: location.origin + location.pathname + '?att=' + data.id + '.' + t, width: 220, height: 220 }); }
+    }
+    const marks = (await sb.from('att_marks').select('seat,name').eq('session_id', data.id)).data || [];
+    document.getElementById('attCount').textContent = 'الحاضرون: ' + marks.length;
+    drawHeat(data, marks, history);
+  };
+  stopAtt(); attTimer = setInterval(run, 5000); run();
+}
+function drawHeat(s, marks, history) {
+  const count = {}; history.forEach(m => count[m.seat] = (count[m.seat] || 0) + 1);
+  const max = Math.max(1, ...Object.values(count));
+  let h = `<p class="text-center text-xs">الأستاذ — اللون: تكرار الجلوس سابقاً، ✔ حاضر الآن</p><div style="display:grid;grid-template-columns:repeat(${s.cols},1fr);gap:4px">`;
+  for (let r = 1; r <= s.rows; r++) for (let c = 1; c <= s.cols; c++) {
+    const key = r + '-' + c, m = marks.find(x => x.seat === key), v = (count[key] || 0) / max;
+    h += `<div title="${esc(m?.name || '')}" style="padding:6px 0;text-align:center;border-radius:6px;font-size:11px;background:rgba(239,108,0,${0.1 + v * 0.8});border:${m ? '3px solid #15803d' : '1px solid #ccc'}">${m ? '✔ ' + esc((m.name || '').split(' ')[0]) : key}</div>`;
+  }
+  document.getElementById('heat').innerHTML = h + '</div>';
+}
+async function endAtt(id) { stopAtt(); await sb.from('att_sessions').update({ closed: true }).eq('id', id); document.getElementById('sheet').close(); showToast('انتهت الجلسة'); }
+async function askSeat() {
+  const code = new URLSearchParams(location.search).get('att');
+  if (!code || !currentUser) return;
+  clearInterval(seatWait);
+  const [sid, token] = code.split('.');
+  const { data } = await sb.rpc('session_info', { sid });
+  history.replaceState(null, '', location.pathname);
+  if (!data) return alert('الجلسة منتهية');
+  let h = `<h3 class="font-extrabold">اختر مقعدك (الصف - المقعد)</h3><div style="display:grid;grid-template-columns:repeat(${data.cols},1fr);gap:4px">`;
+  for (let r = 1; r <= data.rows; r++) for (let c = 1; c <= data.cols; c++) h += `<button class="muted-box rounded" style="padding:8px 0;font-size:11px" data-seat="${r}-${c}">${r}-${c}</button>`;
+  const d = sheet(h + '</div>');
+  d.querySelectorAll('[data-seat]').forEach(b => b.onclick = async () => {
+    const res = await sb.rpc('mark_attendance', { sid, token, seat: b.dataset.seat, device: deviceId() });
+    d.close();
+    alert(res.error ? 'تعذر التسجيل' : res.data === 'ok' ? 'تم تسجيل حضورك ✅' : res.data);
+  });
+}
+// الرمز يتغير كل 20 ثانية: يُطلب المقعد فور الدخول
+const seatWait = setInterval(askSeat, 1000);
+// الترجمة
+const WORDS = [['الرئيسية','Home','Startseite','Accueil'],['المواد','Courses','Kurse','Cours'],['المحاضرات','Lectures','Vorlesungen','Leçons'],['الأسئلة','Questions','Fragen','Questions'],['الملخصات','Summaries','Notizen','Résumés'],['الحضور','Attendance','Anwesenheit','Présence'],['الدفعات','Payments','Zahlungen','Paiements'],['المالية','Finance','Finanzen','Finances'],['الدردشة','Chat','Chat','Discussion'],['التقارير','Reports','Berichte','Rapports'],['الحسابات','Accounts','Konten','Comptes'],['قراءة','Read','Lesen','Lire'],['حذف','Delete','Löschen','Supprimer'],['تعديل','Edit','Bearbeiten','Modifier'],['إغلاق','Close','Schließen','Fermer'],['حفظ','Save','Speichern','Enregistrer'],['إضافة','Add','Hinzufügen','Ajouter'],['اسأل','Ask','Fragen','Demander'],['خدماتي','My services','Meine Dienste','Mes services'],['تفعيل الإشعارات','Enable notifications','Benachrichtigungen aktivieren','Activer les notifications'],['الدراسة','Study','Studium','Études'],['المساعد الذكي','AI assistant','KI-Assistent','Assistant IA'],['كشفي','My statement','Mein Auszug','Mon relevé'],['كلمة السر','Password','Passwort','Mot de passe'],['حضور QR','QR attendance','QR-Anwesenheit','Présence QR'],['الجدول','Schedule','Stundenplan','Emploi du temps'],['الاختبارات','Quizzes','Tests','Quiz'],['الواجبات','Assignments','Aufgaben','Devoirs'],['الدرجات','Grades','Noten','Notes'],['الإعلانات','Announcements','Ankündigungen','Annonces'],['رفع محاضرة جديدة','Upload new lecture','Neue Vorlesung hochladen','Ajouter une leçon'],['ملء الشاشة','Full screen','Vollbild','Plein écran'],['تسجيل الدخول','Sign in','Anmelden','Se connecter']];
+const UI = new Set(["أكاديميا برو", "الناصرية 21", "العربية", "نهاري / ليلي / مريح", "منصة جامعية ذكية", "أتمتة", "باركود", "بوابة أكاديميا برو العلمية", "بيئة أكاديمية متطورة لإدارة المواد المصوّرة، المحاضرات، الأسئلة والملخصات، الحضور بالباركود، الدفعات المالية، والصلاحيات الدقيقة بإشراف كامل من المدير", "مواد وملخصات", "حضور ودفعات", "صلاحيات وذكاء", "تسجيل الدخول", "أدخل بياناتك للوصول إلى الحرم العلمي الرقمي", "البريد الإلكتروني", "كلمة المرور", "تحقق أمني سريع (2", "نسيت كلمة المرور؟", "دخول إلى المنصة", "تعبئة سريعة للحسابات (يتحكم بها المدير)", "لوحة التحكم", "مدير النظام", "تبديل المدينة", "هاتف", "المستخدم", "خدماتي", "تسجيل الخروج", "الواجهة الرئيسية", "المواد الدراسية (مصورة)", "خزينة المحاضرات", "الأسئلة والملخصات", "صور)", "الحضور والماسح الضوئي", "الدفعات المالية", "الدردشة الجماعية", "المساعد الذكي", "الأرشفة والأتمتة", "التقارير الشاملة", "الحسابات والصلاحيات", "استوديو التصميم", "إرسال ملخص واتساب", "اطلبوا العلم من المهد إلى اللحد", "الحرم العلمي الرقمي", "بيئة علمية متكاملة لإدارة المحاضرات والأبحاث", "وصول فوري للمواد الدراسية المصوّرة، المحاضرات، الملخصات والأسئلة المرفقة بالصور وملفات", "مع تحكم كامل في الصلاحيات والتصميم", "إضافة مادة مصورة", "سؤال / ملخص", "المواد الدراسية", "المحاضرات والملفات", "الدفعات المحصلة", "المواد الدراسية المميزة", "إدارة المواد", "أحدث المحاضرات", "عرض الكل", "سجل النشاط الفوري", "إضافة وإدارة المواد الدراسية المصوّرة", "أضف مادة جديدة مع رفع صورة تعريفية خاصة بها من جهازك أو اختيار صورة علمية جاهزة", "اسم المادة", "مثال: الذكاء الاصطناعي", "رمز المادة", "الأستاذ المسؤول", "د. طارق منصور", "صورة المادة (رفع من الجهاز)", "إضافة المادة", "وصف مختصر للمادة", "نبذة علمية عن مفردات المادة وأهدافها", "معاينة صورة المادة التعريفية", "صور", "فيديو)", "رفع ومعاينة ومشاركة المحاضرات عبر واتساب أو", "بحث في المحاضرات", "رفع محاضرة جديدة", "عنوان المحاضرة", "صورة علمية", "فيديو محاضرة", "نص المحاضرة المكتوبة (اختياري)", "رابط الملف أو الفيديو (اختياري)", "رفع المحاضرة", "الأسئلة والملخصات للمحاضرات", "اكتب سؤالاً أو ملخصاً وأرفق معه صورة أو ملف", "مباشرة من جهازك", "النوع", "ملخص محاضرة", "سؤال علمي", "المادة الدراسية", "مرفق صورة أو", "اختياري)", "نشر المشاركة", "نص السؤال أو الملخص", "اكتب تفاصيل الملخص أو السؤال", "لا يوجد مرفق محدد", "مولّد باركود", "توليد", "الماسح الضوئي للحضور", "جاهز لمسح باركود الحضور", "الكاميرا", "محاكاة مسح", "الاسم", "الرمز", "الطريقة", "الوقت", "الحالة", "إدارة الدفعات المالية", "تتبع الأقساط وتصدير", "ومشاركة إشعارات واتساب", "تصدير", "إيميل الطالب", "المبلغ", "دينار عراقي", "دولار", "مدفوع", "قيد الانتظار", "متأخر", "البيان", "إضافة دفعة", "الطالب", "إجراءات", "مباشر", "اكتب رسالة", "المساعد الأكاديمي الذكي", "تلخيص المحاضرات وتوليد الأسئلة (محلي أو عبر", "مفتاح", "مرحباً بك في مساعد أكاديميا برو الذكي", "اطرح سؤالك الأكاديمي", "إرسال", "تصدير نسخة احتياطية", "لجميع بيانات المنصة", "التقرير الشامل ومدة استخدام النظام", "تتبع مدة الاستخدام والصلاحيات لكل حساب", "طباعة", "العمل / المسمى", "الدور", "مدة الاستخدام", "نظام الحسابات والصلاحيات المتقدم", "المدير يتحكم بكل شيء: عند إضافة طالب أو أستاذ يمكنك تحديد عمله وصلاحياته بدقة", "الاسم الكامل", "طالب", "أستاذ", "أدمن", "العمل (مثال: أستاذ محاضر / مرحلة أولى)", "تحديد الصلاحيات الدقيقة للحساب الجديد", "إدارة المواد الدراسية", "رفع المحاضرات", "الإشراف على مشاركات الآخرين", "إدارة الحضور و", "إدارة المستخدمين", "التقارير والأرشفة", "إنشاء الحساب وتطبيق الصلاحيات", "الاسم والبريد", "الدور / العمل", "الصلاحيات الممنوحة", "استوديو التصميم والهوية البصرية", "ارفع صوراً مخصصة لخلفية الدخول وبنر الواجهة الرئيسية والشعار مباشرة من جهازك", "استعادة الافتراضي", "خلفية واجهة الدخول", "خلفية الدخول", "بنر الواجهة الرئيسية", "بنر الرئيسية", "شعار المنصة", "اللون الأساسي", "اللون الثانوي", "انحناء الحواف", "حجم الخط العربي", "قوة تأثير الزجاج", "الوضع الافتراضي", "نهاري", "مريح للقراءة", "ليلي", "حفظ وتطبيق التصميم فوراً", "ربط", "اتصال واختبار", "مربوط بـ", "استعادة كلمة المرور", "إرسال رمز الاستعادة", "تشغيل عبر الهاتف", "معاينة", "المحاضرات", "الحضور و", "المستخدمين", "الاستوديو", "العلم نور والبحث العلمي طريق التقدم", "الابتكار يبدأ بسؤال جريء وملاحظة دقيقة", "الناصرية", "بغداد", "برلين", "باريس", "تعذر الحفظ", "محاضرة جديدة", "تعديل الاستوديو يتطلب صلاحية من المدير", "تحديث صورة الاستوديو", "تم رفع الصورة وتطبيقها فوراً", "لا تملك صلاحية تعديل التصميم", "تحديث إعدادات استوديو التصميم", "تم حفظ وتطبيق التصميم بنجاح", "لا تملك صلاحية استعادة التصميم", "تمت استعادة التصميم الافتراضي", "بيانات الدخول غير صحيحة", "جاري الدخول", "هذا الحساب غير مفعّل، راجع المدير", "تسجيل دخول", "تعذر تحميل البيانات، حدّث الصفحة", "راجع مدير النظام لإعادة تعيين كلمة المرور", "إغلاق", "تغيير كلمة السر", "الجديدة (8 أحرف على الأقل)", "أعدها", "حفظ", "الكلمتان غير متطابقتين أو أقصر من 8 أحرف", "تعذر التغيير", "تم تغيير كلمة السر", "الأستاذ", "الوصف", "الإعلانات", "حذف", "لا توجد إعلانات", "إعلان", "نص الإعلان", "تعذر النشر", "حذف الإعلان؟", "تعذر تحميل الكشف", "كشف الطالب", "تسجيلات حضورك", "المدفوع", "القسط", "المتبقي", "لم يحدد القسط بعد", "تحديد قسط طالب", "مبلغ القسط الكلي", "حفظ القسط", "تأكد من إيميل الطالب والمبلغ", "تم حفظ القسط", "إغلاق الرفع", "ملء الشاشة", "جاري فتح الملف", "تعذر فتح الملف", "اسأل عنها", "تعديل النص", "مشاركة", "سجل الدخول أولاً", "عن محاضرة", "اكتب سؤالك", "أضف صورة (اختياري)", "قد يخطئ المساعد، وتُرسل أسئلتك وصورك إلى خدمة", "لا ترسل معلومات خاصة", "جاري التفكير", "تعذر الاتصال", "تعذر قراءة الصورة أو الاتصال", "ليس لديك صلاحية إضافة مواد دراسية", "مادة دراسية معتمدة ضمن الخطة الأكاديمية", "تمت إضافة المادة بصورتها التعريفية", "الحذف يتطلب صلاحية إدارة المواد", "حذف مادة دراسية", "تعديل", "تعذر رفع المرفق", "أو صورة حتى 10", "مستخدم", "إضافة سؤال أو ملخص مع مرفق", "تم نشر المشاركة بنجاح", "تعذر فتح المرفق", "معاينة المرفق", "مرفق", "حذف المشاركة؟", "ملخص", "سؤال", "تحميل", "قراءة وتكبير", "حذف المحاضرة؟", "محاضرات", "عرض كل المحاضرات", "لا توجد محاضرات لهذه المادة بعد", "قراءة", "اسأل", "تحتاج صلاحية رفع المحاضرات", "حجم الملف أكبر من 20", "جاري رفع الملف", "تعذر رفع الملف", "تم رفع المحاضرة", "حاضر", "تم تسجيل الحضور", "د.ع", "تحتاج صلاحية إدارة الدفعات المالية", "قسط", "تمت إضافة الدفعة", "جاري التحليل", "ملخص أكاديمي لطلبك", "راجع المفاهيم الأساسية في المواد المصورة", "يمكنك رفع ملخص", "في قسم الأسئلة والملخصات", "فشلت العملية", "إدارة الحسابات للمدير فقط", "تم إنشاء الحساب", "غير مسموح", "الحذف للمدير فقط", "نشط", "معطّل", "تعطيل", "تفعيل", "مدير محمي", "دقيقة", "النظام مربوط بـ", "مسبقاً", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "حذف؟", "الجدول", "الاختبارات", "الواجبات", "الدرجات", "المراحل", "اليوم)", "الجدول فارغ", "المادة أو الامتحان", "المرحلة (فارغ", "الكل)", "إضافة", "درجتك", "ابدأ", "لا توجد اختبارات", "عنوان الاختبار", "كل سؤال بسطر، وضع", "بعد الجواب الصحيح:&", "عاصمة العراق؟", "البصرة", "الموصل", "نشر الاختبار", "بلا درجة", "فتح", "درجة", "تم التسليم", "الدرجة", "رفع الحل", "آخر موعد", "لا توجد واجبات", "عنوان الواجب", "التفاصيل", "نشر الواجب", "لا توجد درجات", "المادة", "سعي / نصفي / نهائي", "حفظ الدرجة", "اكتب المرحلة بنفس الصيغة للطالب وللمادة، مثل: 1", "المرحلة", "الكل", "مرحلة المادة", "حفظ للمادة", "مرحلة الطالب", "حفظ للطالب", "تعذر التحميل", "أكمل الحقول", "سطر غير صحيح", "تسليم (محاولة واحدة)", "أجب عن كل الأسئلة", "تعذر التسليم", "أكمل العنوان والموعد", "واجب جديد", "اختر ملف", "تعذر الرفع", "تعذر الفتح", "لم يتم الحفظ، تأكد من الإيميل", "تم الحفظ", "تصغير", "يومك", "لا توجد محاضرات في الجدول اليوم", "الجدول كامل", "تفعيل الإشعارات", "حضور", "الدراسة", "كشفي", "كلمة السر", "متصفحك لا يدعم الإشعارات. على", "أضف التطبيق للشاشة الرئيسية أولاً", "لم تسمح بالإشعارات", "تم تفعيل الإشعارات على هذا الجهاز", "تعذر التفعيل", "لتسجيل حضورك افتح كاميرا الهاتف وامسح رمز", "المعروض في القاعة", "جلسة حضور", "صفوف القاعة", "مقاعد كل صف", "بدء", "تعذر البدء", "امسح لتسجيل الحضور", "إنهاء الجلسة", "الحاضرون", "اللون: تكرار الجلوس سابقاً،", "حاضر الآن", "انتهت الجلسة", "الجلسة منتهية", "اختر مقعدك (الصف - المقعد)", "تعذر التسجيل", "تم تسجيل حضورك"]);
+const originals = new WeakMap();
+const maps = {};
+const RE = /[\u0621-\u064A][\u0600-\u06FF0-9 ،؟!:/()\-\.+&]*/g;
+const tr = text => {
+  const i = { en: 1, de: 2, fr: 3 }[state.lang];
+  if (!i) return text;
+  return String(text).replace(RE, seg => {
+    const core = seg.replace(/[ (:\-\/.]+$/, ''), out = maps[state.lang]?.[core] || WORDS.find(w => w[0] === core)?.[i];
+    return out ? out + seg.slice(core.length) : seg;
+  });
+};
+function apply(node, key, value, set) {
+  const memory = originals.get(node) || {};
+  let o = memory[key];
+  if (!o || (value !== o.src && value !== o.out)) o = { src: value };
+  o.out = tr(o.src); memory[key] = o; originals.set(node, memory);
+  if (value !== o.out) set(o.out);
+}
+function translate() {
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walk.nextNode())) if (!/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.parentNode.nodeName)) { const x = n; apply(x, 'text', x.nodeValue, v => x.nodeValue = v); }
+  document.querySelectorAll('[placeholder], [title]').forEach(el => ['placeholder', 'title'].forEach(k => { if (el.hasAttribute(k)) apply(el, k, el.getAttribute(k), v => el.setAttribute(k, v)); }));
+}
+let loading = '';
+async function loadLanguage() {
+  const lang = state.lang;
+  if (lang === 'ar' || maps[lang] || !currentUser || loading === lang) return;
+  loading = lang;
+  try { maps[lang] = JSON.parse(localStorage.getItem('tr3:' + lang)) || undefined; } catch {}
+  if (maps[lang]) translate();
+  else {
+    showToast('Translating…');
+    const { data, error } = await sb.functions.invoke('translate-ui', { body: { lang, texts: [...UI] } });
+    if (error) showToast('تعذرت الترجمة', 'error');
+    else {
+      maps[lang] = data.map; translate();
+      if (!data.missing) try { localStorage.setItem('tr3:' + lang, JSON.stringify(data.map)); } catch {}
+      else if (currentUser.role === 'ADMIN') alert('بقيت ' + data.missing + ' عبارة بدون ترجمة. السبب: ' + (data.problem || 'غير معروف'));
+    }
+  }
+  loading = '';
+}
+for (const name of ['alert', 'confirm', 'prompt']) { const base = window[name].bind(window); window[name] = (message, ...rest) => base(tr(message), ...rest); }
+let waiting = false;
+const refresh = () => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; translate(); loadLanguage(); }); };
+new MutationObserver(refresh).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder', 'title'] });
+document.getElementById('appLangSelect').addEventListener('change', () => setTimeout(refresh, 0));
+refresh();
+</script>
+<script>
+// التأشير والتلوين وملخصي
+let ann = null, tool = '', color = '#ffe600', annTimer, saveTimer;
+const NS = 'http://www.w3.org/2000/svg';
+function saveAnn() {
+  clearTimeout(saveTimer);
+  const a = ann;
+  saveTimer = setTimeout(async () => { const { error } = await sb.from('annotations').upsert({ user_id: currentUser.id, item: a.item, data: a.data }); if (error) showToast('تعذر الحفظ', 'error'); }, 700);
+}
+async function startAnn(item) {
+  clearInterval(annTimer);
+  tool = ''; ann = null;
+  const { data, error } = await sb.from('annotations').select('data').eq('item', item).eq('user_id', currentUser.id).maybeSingle();
+  const body = document.getElementById('vBody');
+  if (error || !body) return;
+  ann = { item, data: { s: [], h: [], n: '', ...data?.data } };
+  const colors = ['#ffe600', '#4ade80', '#60a5fa', '#f472b6', '#ef4444'];
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px';
+  bar.innerHTML = colors.map(c => `<button data-c="${c}" style="width:28px;height:28px;min-height:28px;border-radius:50%;background:${c};border:2px solid #555"></button>`).join('') + ['🖍️ تأشير|mark', '✏️ قلم|pen', '↩️ تراجع|undo', '📝 ملخصي|note'].map(x => { const [n, k] = x.split('|'); return `<button class="muted-box rounded-lg px-2 py-1 text-xs" data-k="${k}">${n}</button>`; }).join('');
+  body.before(bar);
+  const note = document.createElement('textarea');
+  note.rows = 4; note.className = 'w-full muted-box rounded-xl p-2 text-sm'; note.placeholder = 'اكتب ملخصك هنا'; note.value = ann.data.n; note.style.display = 'none';
+  note.oninput = () => { ann.data.n = note.value.slice(0, 20000); saveAnn(); };
+  body.before(note);
+  body.style.position = 'relative';
+  const text = body.querySelector('.vText'), source = text?.textContent;
+  const paint = () => {
+    if (!text) return;
+    let parts = [[source, '']];
+    for (const [q, c] of ann.data.h) parts = parts.flatMap(([t, m]) => m ? [[t, m]] : t.split(q).flatMap((x, i) => i ? [[q, c], [x, '']] : [[x, '']]));
+    text.innerHTML = parts.map(([t, c]) => c ? `<mark style="background:${esc(c)}88">${esc(t)}</mark>` : esc(t)).join('');
+  };
+  paint();
+  let selected = '';
+  const remember = () => { const x = window.getSelection(); if (text && x.anchorNode && text.contains(x.anchorNode)) selected = x.toString().trim(); };
+  document.addEventListener('selectionchange', remember);
+  bar.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c) color = b.dataset.c;
+    const k = b.dataset.k;
+    if (k === 'note') note.style.display = note.style.display ? '' : 'none';
+    else if (k === 'undo') { (text ? ann.data.h : ann.data.s).pop(); paint(); body.querySelectorAll('svg.ov').forEach(o => o.remove()); saveAnn(); }
+    else if (text && (k === 'mark' || b.dataset.c)) { if (selected) { ann.data.h.push([selected, color]); selected = ''; paint(); saveAnn(); } else if (k) showToast('حدد النص أولاً ثم اضغط تأشير', 'warn'); }
+    else if (k) tool = tool === k ? '' : k;
+    bar.querySelectorAll('[data-k]').forEach(x => x.style.outline = x.dataset.k === tool ? '3px solid #2f6f6a' : '');
+  };
+  // طبقة رسم فوق كل صفحة
+  annTimer = setInterval(() => {
+    if (!body.isConnected || !document.getElementById('sheet').open) { clearInterval(annTimer); document.removeEventListener('selectionchange', remember); return; }
+    body.querySelectorAll('canvas, img').forEach((page, i) => {
+      if (!page.offsetHeight) return;
+      let o = body.querySelector(`svg.ov[data-p="${i}"]`);
+      if (!o) {
+        o = document.createElementNS(NS, 'svg'); o.classList.add('ov'); o.dataset.p = i; o.setAttribute('preserveAspectRatio', 'none');
+        o.setAttribute('viewBox', `0 0 1000 ${Math.round(1000 * page.offsetHeight / page.offsetWidth)}`);
+        body.appendChild(o);
+        ann.data.s.filter(x => x.p === i).forEach(x => draw(o, x));
+        let line, el;
+        const point = e => { const r = o.getBoundingClientRect(); return `${Math.round((e.clientX - r.left) / r.width * 1000)},${Math.round((e.clientY - r.top) / r.height * o.viewBox.baseVal.height)}`; };
+        o.onpointerdown = e => { if (!tool) return; o.setPointerCapture(e.pointerId); line = { p: i, c: color, t: tool, d: [point(e)] }; el = draw(o, line); };
+        o.onpointermove = e => { if (line) { line.d.push(point(e)); el.setAttribute('points', line.d.join(' ')); } };
+        o.onpointerup = o.onpointercancel = () => { if (line) { ann.data.s.push(line); line = null; saveAnn(); } };
+      }
+      o.style.cssText = `position:absolute;left:${page.offsetLeft}px;top:${page.offsetTop}px;width:${page.offsetWidth}px;height:${page.offsetHeight}px;pointer-events:${tool ? 'auto' : 'none'};touch-action:${tool ? 'none' : 'auto'}`;
+    });
+  }, 400);
+}
+function draw(svg, s) {
+  const el = document.createElementNS(NS, 'polyline');
+  el.setAttribute('points', s.d.join(' ')); el.setAttribute('fill', 'none'); el.setAttribute('stroke', s.c);
+  el.setAttribute('stroke-width', s.t === 'mark' ? 22 : 4); el.setAttribute('stroke-linecap', 'round'); el.setAttribute('stroke-opacity', s.t === 'mark' ? 0.4 : 1);
+  svg.appendChild(el); return el;
+}
+const baseReadLecture = readLecture, baseReadQa = readQa;
+readLecture = id => { baseReadLecture(id); startAnn('lecture:' + id); };
+readQa = id => { baseReadQa(id); startAnn('qa:' + id); };
+['تأشير', 'قلم', 'تراجع', 'ملخصي', 'اكتب ملخصك هنا', 'حدد النص أولاً ثم اضغط تأشير'].forEach(x => UI.add(x));
+</script>
+<style>
+  #navBar { display: none; }
+  @media (max-width: 1023px) {
+    #navBar.on { display: flex; position: fixed; bottom: 0; inset-inline: 0; z-index: 40; justify-content: space-around; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; box-shadow: 0 -4px 18px rgba(0,0,0,.12); }
+    #navBar button { flex: 1; font-size: 11px; font-weight: 700; border-radius: 12px; }
+    #navBar button b { display: block; font-size: 22px; }
+    #navBar button.sel { background: rgba(47,111,106,.18); }
+    body.has-nav { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  }
+  @media (pointer: coarse) {
+    * { -webkit-tap-highlight-color: transparent; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    html { scroll-behavior: smooth; }
+    button:active { transform: scale(.96); }
+    #sheet { margin: auto auto 0 auto !important; max-width: 100vw; border-radius: 22px 22px 0 0; max-height: 92dvh; overscroll-behavior: contain; }
+    #sheet[open] { animation: up .18s ease-out; }
+  }
+  @keyframes up { from { transform: translateY(30px); opacity: .4; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+<script>
+const nav = document.createElement('nav');
+nav.id = 'navBar'; nav.className = 'surface';
+nav.innerHTML = [['🏠','الرئيسية','dashboard'],['📚','المواد','courses'],['📖','المحاضرات','lectures'],['💬','الأسئلة','qa'],['▦','خدماتي','menu']].map(([i, n, t]) => `<button data-go="${t}"><b>${i}</b>${n}</button>`).join('');
+document.body.appendChild(nav);
+nav.onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const t = b.dataset.go;
+  if (t === 'menu') return openMenu();
+  const link = document.querySelector(`[data-tab="${CSS.escape(t)}"]`) || (t === 'dashboard' && document.querySelector('[data-tab]'));
+  if (link) switchTab(link.dataset.tab);
+  nav.querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b));
+  window.scrollTo({ top: 0 });
+};
+const syncNav = () => { const on = !document.getElementById('appShell').classList.contains('hidden'); nav.classList.toggle('on', on); document.body.classList.toggle('has-nav', on); };
+new MutationObserver(syncNav).observe(document.getElementById('appShell'), { attributes: true, attributeFilter: ['class'] });
+syncNav();
+// زر الرجوع في الهاتف يغلق النافذة بدل الخروج من التطبيق
+let pushed = false;
+new MutationObserver(() => {
+  const open = !!document.getElementById('sheet')?.open;
+  if (open && !pushed) { pushed = true; history.pushState({ sheet: 1 }, ''); }
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+window.addEventListener('popstate', () => { pushed = false; const d = document.getElementById('sheet'); if (d?.open) d.close(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>

@@ -1,0 +1,114 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>الحضور الذكي</title>
+<link rel="manifest" href="attend.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#1d3f66">
+<style>body{font-family:system-ui;margin:0;padding:14px;max-width:640px;margin:auto;background:#eef2f7;color:#14213d}.c{background:#fff;border-radius:16px;padding:14px;margin:10px 0;overflow:auto}button,input,select{font-size:16px;padding:10px;border-radius:10px;border:1px solid #bbc;margin:3px}button{background:#1d3f66;color:#fff}table{width:100%;font-size:13px;border-collapse:collapse}td{border-bottom:1px solid #eee;padding:4px}.high{color:#c00;font-weight:bold}</style></head><body>
+<h2>الحضور الذكي</h2><div id="net" class="c"></div>
+<div id="login" class="c" hidden><input id="em" type="email" placeholder="الإيميل"><input id="pw" type="password" placeholder="كلمة السر"><button id="go">دخول</button></div>
+<div id="app" hidden><div class="c"><button id="scan">📷 مسح رمز الأستاذ</button><div id="reader"></div><p id="msg"></p></div><div id="staff" class="c" hidden></div><div class="c"><button id="csv">تصدير CSV</button><div id="logs"></div></div></div>
+<div class="c"><button id="inst">QR تثبيت التطبيق</button><div id="instQr"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const sb = supabase.createClient('https://dyoxebjsntqfmimbqhll.supabase.co','sb_publishable_vJqLSuURbS5Au_1aVAqKcw_rwOhrr7-');
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
+const say = t => $('msg').textContent = t;
+// ===== IndexedDB =====
+const dbp = new Promise((ok, no) => { const r = indexedDB.open('attend', 1); r.onupgradeneeded = () => { r.result.createObjectStore('queue', { keyPath: 'key' }); r.result.createObjectStore('cache'); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const idb = async (store, mode, fn) => { const db = await dbp; return new Promise((ok, no) => { const tx = db.transaction(store, mode), q = fn(tx.objectStore(store)); tx.oncomplete = () => ok(q.result); tx.onerror = () => no(tx.error); }); };
+const queue = () => idb('queue', 'readonly', s => s.getAll());
+const put = x => idb('queue', 'readwrite', s => s.put(x));
+const drop = k => idb('queue', 'readwrite', s => s.delete(k));
+let me = null, staff = false, logs = [], points = [], busy = false, delay = 5000, timer;
+const WHY = { invalid_qr: 'رمز غير صالح', bad_time: 'وقت الجهاز غير صحيح أو السجل قديم', duplicate: 'مسجل سابقاً', rate_limited: 'محاولات كثيرة', error: 'خطأ' };
+// ===== Sync =====
+async function sync() {
+  clearTimeout(timer);
+  if (busy || !me || !navigator.onLine) return status();
+  busy = true;
+  try {
+    const mine = (await queue()).filter(x => x.uid === me.id);
+    const scans = mine.filter(x => x.type === 'scan').slice(0, 50);
+    if (scans.length) {
+      const { data, error } = await sb.rpc('sync_attendance', { records: scans.map(x => x.data) });
+      if (error) throw error;
+      for (const r of data) {
+        if (r.result === 'rate_limited' || r.result === 'error') continue;
+        await drop('scan:' + r.client_uuid);
+        say(r.result === 'ok' ? 'تم تسجيل حضورك ✅' : WHY[r.result]);
+      }
+    }
+    for (const x of mine.filter(x => x.type === 'thermal')) { const { error } = await sb.rpc('set_thermal', x.data); if (error) throw error; await drop(x.key); }
+    await load(); delay = 5000;
+  } catch (e) { console.warn(e); delay = Math.min(delay * 2, 300000); }
+  busy = false; status();
+  timer = setTimeout(sync, delay);
+}
+async function status() { const n = me ? (await queue()).filter(x => x.uid === me.id).length : 0; $('net').textContent = (navigator.onLine ? '🟢 متصل' : '🔴 بدون إنترنت') + ' — بانتظار المزامنة: ' + n; }
+async function load() {
+  const [l, p] = await Promise.all([sb.from('att_logs').select('*').order('scanned_at', { ascending: false }).limit(1000), staff ? sb.from('att_points').select('id,course,hall,active') : { data: [] }]);
+  if (l.error || p.error) throw l.error || p.error;
+  logs = l.data; points = p.data;
+  await idb('cache', 'readwrite', s => s.put({ logs, points }, me.id));
+  render();
+}
+function render() {
+  $('logs').innerHTML = '<table>' + logs.map(x => `<tr><td>${esc(x.student_name)}</td><td>${esc(new Date(x.scanned_at).toLocaleString('ar-IQ'))}</td><td class="${x.thermal_status === 'high' ? 'high' : ''}">${x.temperature ?? '—'}</td>${staff ? `<td><button data-t="${esc(x.client_uuid)}">حرارة</button></td>` : ''}</tr>`).join('') + '</table>';
+  $('staff').hidden = !staff;
+  if (!staff || $('staff').contains(document.activeElement)) return;
+  $('staff').innerHTML = `<b>رموزي الثابتة</b>${points.map(p => `<div>${esc(p.course)} — ${esc(p.hall)} <button data-q="${esc(p.id)}">عرض QR</button></div>`).join('')}<input id="pc" placeholder="المادة"><input id="ph" placeholder="القاعة"><button id="add">إنشاء رمز</button><div id="pq"></div><input id="lan" placeholder="عنوان جهاز الحرارة (اختياري)" value="${esc(localStorage.getItem('lan') || '')}">`;
+}
+// ===== Scan =====
+async function record(text) {
+  let u; try { u = new URL(text, location.href); } catch { return say('رمز غير معروف'); }
+  const point_id = u.searchParams.get('p'), sig = u.searchParams.get('s');
+  if (u.origin !== location.origin || !point_id || !sig) return say('هذا ليس رمز حضور');
+  if ((await queue()).some(x => x.uid === me.id && x.data.point_id === point_id && x.data.scanned_at.slice(0, 10) === new Date().toISOString().slice(0, 10))) return say('محفوظ مسبقاً بانتظار المزامنة');
+  let device = localStorage.getItem('device'); if (!device) localStorage.setItem('device', device = crypto.randomUUID());
+  const id = crypto.randomUUID();
+  await put({ key: 'scan:' + id, uid: me.id, type: 'scan', data: { client_uuid: id, point_id, sig, device_id: device, scanned_at: new Date().toISOString() } });
+  say('حُفظ على الهاتف، بانتظار تأكيد السيرفر'); sync();
+}
+$('scan').onclick = async () => {
+  const s = new Html5Qrcode('reader');
+  try { await s.start({ facingMode: 'environment' }, { fps: 10, qrbox: 230 }, async t => { await s.stop(); record(t); }); } catch { say('تعذر فتح الكاميرا'); }
+};
+// ===== Thermal adapter: LAN terminal returns {"temperature": 36.7}; manual fallback =====
+async function readThermal() {
+  const url = localStorage.getItem('lan');
+  if (url) try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); const t = Number((await r.json()).temperature); if (t >= 30 && t <= 45) return { temp: t, source: 'terminal' }; } catch {}
+  const t = Number(prompt('أدخل الحرارة من المحرار (الكاميرا العادية لا تقيس الحرارة)'));
+  return t >= 30 && t <= 45 ? { temp: t, source: 'manual' } : null;
+}
+document.addEventListener('change', e => { if (e.target.id === 'lan') localStorage.setItem('lan', e.target.value.trim()); });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'add') { const { error } = await sb.from('att_points').insert({ course: $('pc').value.trim(), hall: $('ph').value.trim() }); if (error) return alert('تعذر الإنشاء (يحتاج إنترنت)'); b.blur(); load(); }
+  if (b.dataset.q) { const { data } = await sb.rpc('point_sig', { pid: b.dataset.q }); if (!data) return alert('يحتاج إنترنت'); $('pq').innerHTML = ''; new QRCode($('pq'), { text: new URL(`attend.html?p=${b.dataset.q}&s=${data}`, location.href).href, width: 260, height: 260 }); }
+  if (b.dataset.t) { const v = await readThermal(); if (v) { await put({ key: 'thermal:' + b.dataset.t, uid: me.id, type: 'thermal', data: { log: b.dataset.t, ...v } }); sync(); } }
+});
+$('csv').onclick = () => {
+  const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = [['name', 'time', 'temperature', 'status', 'device_id', 'client_uuid', 'sync_status'], ...logs.map(x => [x.student_name, x.scanned_at, x.temperature, x.thermal_status, x.device_id, x.client_uuid, x.sync_status])];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' })); a.download = 'attendance.csv'; a.click();
+};
+$('inst').onclick = () => { $('instQr').innerHTML = ''; new QRCode($('instQr'), { text: location.origin + location.pathname, width: 220, height: 220 }); };
+async function start(user) {
+  me = user; $('login').hidden = true; $('app').hidden = false;
+  const c = await idb('cache', 'readonly', s => s.get(me.id));
+  staff = localStorage.getItem('staff:' + me.id) === '1';
+  if (c) { logs = c.logs; points = c.points; render(); }
+  if (navigator.onLine) { const { data } = await sb.from('profiles').select('role,perms').eq('id', me.id).single(); if (data) { staff = data.role === 'ADMIN' || data.perms?.includes('lectures'); localStorage.setItem('staff:' + me.id, staff ? '1' : ''); } }
+  if (location.search.includes('p=')) { await record(location.href); history.replaceState(null, '', location.pathname); }
+  render(); sync();
+}
+$('go').onclick = async () => { const { data, error } = await sb.auth.signInWithPassword({ email: $('em').value.trim(), password: $('pw').value }); if (error) return alert('تعذر الدخول'); localStorage.setItem('lastUser', data.user.id); start(data.user); };
+addEventListener('online', sync); addEventListener('offline', status);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+(async () => {
+  const { data } = await sb.auth.getSession();
+  const offlineId = !navigator.onLine && localStorage.getItem('lastUser');
+  if (data.session) { localStorage.setItem('lastUser', data.session.user.id); start(data.session.user); } else if (offlineId) start({ id: offlineId }); else $('login').hidden = false;
+  status();
+})();
+</script></body></html>
